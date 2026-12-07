@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: line-andon-bot
+    runtime: node
+    plan: free
+    buildCommand: ""
+    startCommand: node server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PREFER_PRIVATE_TODO_PUSH
+        value: "false"
+      - key: DAILY_REPORT_TIME
+        value: "08:30"
+      - key: DAILY_REPORT_DAYS
+        value: "1,2,3,4,5"
+      - key: LINE_CHANNEL_SECRET
+        sync: false
+      - key: LINE_CHANNEL_ACCESS_TOKEN
+        sync: false
+      - key: LIFF_ID
+        sync: false
+      - key: BASE_URL
+        sync: false
+      - key: ALLOWED_GROUP_IDS
+        sync: false
+      - key: REPORT_GROUP_IDS
+        sync: false
+      - key: GOOGLE_APPS_SCRIPT_URL
+        sync: false
+      - key: GOOGLE_SHEETS_ID
+        sync: false
+      - key: GOOGLE_SERVICE_ACCOUNT_EMAIL
+        sync: false
+      - key: GOOGLE_PRIVATE_KEY
+        sync: false

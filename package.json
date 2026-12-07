@@ -1,0 +1,13 @@
+{
+  "name": "line-andon-bot",
+  "version": "1.0.0",
+  "description": "LINE 群組產線安燈統計與待辦事項管理機器人（支援 Flex Message、LIFF 個人待辦看板與 Google Sheets 同步）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
