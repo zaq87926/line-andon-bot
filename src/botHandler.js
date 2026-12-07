@@ -1,0 +1,874 @@
+const config = require('./config');
+const { store, DEFAULT_GROUP_ID, normalizeCategory, normalizeCountermeasureType } = require('./store');
+const { detectAndonFromText } = require('./andonDetector');
+const { detectNonAndonTodoFromText, parseExpectedReply } = require('./todoDetector');
+const { buildDailyDigestForGroup } = require('./scheduler');
+const lineClient = require('./lineClient');
+const flex = require('./flexTemplates');
+
+async function resolveActor(event) {
+  const source = event.source || {};
+  const groupId = source.groupId || source.roomId || event.groupId || DEFAULT_GROUP_ID;
+  const userId = source.userId || event.userId || 'U_GUEST';
+
+  let displayName = event.displayName || '';
+  const existing = store.findMember(userId);
+  if (!displayName && existing) {
+    displayName = existing.displayName;
+  }
+  if (!displayName && config.isLineConfigured() && userId && !userId.startsWith('U_')) {
+    const profile = await lineClient.getMemberProfile({
+      groupId: source.groupId,
+      roomId: source.roomId,
+      userId
+    });
+    if (profile?.displayName) displayName = profile.displayName;
+  }
+  if (!displayName) displayName = `成員-${String(userId).slice(-4)}`;
+
+  const member = store.upsertMember({ userId, displayName, groupId });
+  return {
+    groupId,
+    userId: member.userId,
+    displayName: member.displayName,
+    sourceType: source.type || 'group'
+  };
+}
+
+function extractDate(text) {
+  let dueDate = new Date().toISOString().slice(0, 10);
+  let rest = text;
+  const dateMatch = rest.match(/(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\/\d{1,2})/);
+  if (dateMatch) {
+    const rawDate = dateMatch[1];
+    if (rawDate.includes('/') && rawDate.length <= 5) {
+      const [m, d] = rawDate.split('/');
+      const year = new Date().getFullYear();
+      dueDate = `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    } else {
+      dueDate = rawDate.replace(/\//g, '-');
+    }
+    rest = rest.replace(dateMatch[0], '').trim();
+  }
+  return { dueDate, rest };
+}
+
+function parseAndonCommand(text) {
+  const body = text.replace(/^\/?(?:安燈|andon)\s*/i, '').trim();
+  if (!body) return null;
+
+  let assigneeName = '';
+  let cleaned = body.replace(/@(\S+)/, (_, name) => {
+    assigneeName = name.trim();
+    return '';
+  }).trim();
+
+  let severity = '高';
+  if (/緊急|急件|停線|P0/i.test(cleaned)) severity = '緊急';
+
+  const parts = cleaned.split(/\s+/);
+  let station = '產線現場';
+  let category = '設備異常';
+  let title = cleaned;
+
+  if (parts.length >= 3) {
+    station = parts[0];
+    category = normalizeCategory(parts[1]);
+    title = parts.slice(2).join(' ');
+  } else if (parts.length === 2) {
+    station = parts[0];
+    category = normalizeCategory(parts[1]);
+    title = parts[1];
+  } else {
+    category = normalizeCategory(cleaned);
+    title = cleaned;
+  }
+
+  return { station, category, severity, title, assigneeName };
+}
+
+function parseCountermeasureCommand(text) {
+  // 格式：/對策 AD-001 [暫時/永久/水平] 對策內容 [@負責人] [期限]
+  const body = text.replace(/^\/?(?:對策|改善對策|capa)\s*/i, '').trim();
+  if (!body) return null;
+
+  const andonMatch = body.match(/\b(AD-\d+)\b/i);
+  if (!andonMatch) return null;
+  const andonId = andonMatch[1].toUpperCase();
+  let rest = body.replace(andonMatch[0], '').trim();
+
+  let ownerName = '';
+  rest = rest.replace(/@(\S+)/, (_, name) => {
+    ownerName = name.trim();
+    return '';
+  }).trim();
+
+  const { dueDate, rest: afterDate } = extractDate(rest);
+  rest = afterDate;
+
+  let type = '永久對策';
+  const typeMatch = rest.match(/^(暫時對策|暫時|臨時|應急|永久對策|永久|根治|水平展開|水平|橫展)\s+/);
+  if (typeMatch) {
+    type = normalizeCountermeasureType(typeMatch[1]);
+    rest = rest.slice(typeMatch[0].length).trim();
+  }
+
+  return {
+    andonId,
+    type,
+    action: rest || '請補充改善對策內容',
+    ownerName,
+    dueDate
+  };
+}
+
+function parseTodoCommand(text) {
+  const body = text.replace(/^\/?(?:待辦|代辦|todo)\s*/i, '').trim();
+  if (!body) return null;
+
+  let assigneeName = '';
+  let cleaned = body.replace(/@(\S+)/, (_, name) => {
+    assigneeName = name.trim();
+    return '';
+  }).trim();
+
+  const parsedReply = parseExpectedReply(cleaned);
+  let dueDate = parsedReply.dueDate;
+  let expectedReply = parsedReply.expectedReply;
+  if (parsedReply.matchedPhrase && cleaned.length > parsedReply.matchedPhrase.length + 2) {
+    cleaned = cleaned.replace(parsedReply.matchedPhrase, '').replace(/[，,。\s]+$/, '').trim();
+  } else {
+    const ext = extractDate(cleaned);
+    dueDate = ext.dueDate;
+    cleaned = ext.rest;
+  }
+
+  let linkedAndonId = '';
+  const andonRef = cleaned.match(/\b(AD-\d{3,})\b/i);
+  if (andonRef) {
+    linkedAndonId = andonRef[1].toUpperCase();
+  }
+
+  let priority = '一般';
+  if (/緊急|急|P0/i.test(cleaned)) priority = '緊急';
+  else if (/高|重要|P1/i.test(cleaned)) priority = '高';
+
+  return {
+    title: cleaned || '新待辦事項',
+    assigneeName,
+    dueDate,
+    expectedReply,
+    priority,
+    linkedAndonId
+  };
+}
+
+async function deliverPersonalTodos(actor, { simulated = false, forceGroupReply = false } = {}) {
+  const summary = store.getPersonalSummary({
+    userId: actor.userId,
+    displayName: actor.displayName,
+    groupId: actor.groupId
+  });
+  const card = flex.buildPersonalTodoCard(summary, actor.groupId);
+
+  const shouldTryPrivate =
+    !forceGroupReply &&
+    actor.sourceType !== 'user' &&
+    config.PREFER_PRIVATE_TODO_PUSH;
+
+  const brief = `剩餘 ${summary.remainingTodos.length} 項待辦、${summary.activeCountermeasures.length} 項改善對策、${summary.activeAndons.length} 項安燈`;
+
+  if (shouldTryPrivate) {
+    if (simulated) {
+      store.pushSimulatedPrivate(actor.userId, actor.displayName, card);
+      return {
+        replies: [
+          {
+            type: 'text',
+            text: `📩 已將 ${actor.displayName} 的個人清單（${brief}）私訊給您！（可切右側「📩 個人私訊箱」檢視，或直接看下方精簡卡片）`
+          },
+          card
+        ],
+        privatePush: { userId: actor.userId, displayName: actor.displayName, message: card }
+      };
+    }
+
+    if (config.isLineConfigured()) {
+      const pushRes = await lineClient.pushMessage(actor.userId, [card]);
+      if (pushRes.ok) {
+        return {
+          replies: [
+            {
+              type: 'text',
+              text: `📩 已私訊 ${actor.displayName} 的個人待辦與對策清單（${brief}），避免洗版群組！`
+            }
+          ],
+          privatePush: { userId: actor.userId, displayName: actor.displayName, message: card }
+        };
+      }
+    }
+  }
+
+  return { replies: [card], privatePush: null };
+}
+
+async function processSingleEvent(event, { simulated = false } = {}) {
+  const actor = await resolveActor(event);
+
+  // 查詢群組 ID（不受白名單限制，方便管理員初次設定白名單 / 晨報群組）
+  if (
+    event.type === 'message' &&
+    event.message?.type === 'text' &&
+    /^\/?(?:群組id|groupid|查群組)$/i.test((event.message.text || '').trim())
+  ) {
+    return {
+      actor,
+      replies: [
+        {
+          type: 'text',
+          text: `🆔 目前群組 ID：\n${actor.groupId}\n\n可將此 ID 貼到環境變數：\n• ALLOWED_GROUP_IDS（限制僅在此群回應）\n• REPORT_GROUP_IDS（每日早會晨報推播目標）`
+        }
+      ],
+      privatePush: null
+    };
+  }
+
+  // 群組白名單檢查（僅在正式 LINE 模式且有設定 ALLOWED_GROUP_IDS 時啟用）
+  if (
+    !simulated &&
+    config.ALLOWED_GROUP_IDS.length > 0 &&
+    actor.sourceType !== 'user' &&
+    !config.ALLOWED_GROUP_IDS.includes(actor.groupId)
+  ) {
+    return { actor, replies: [], privatePush: null, blockedByWhitelist: true };
+  }
+
+  // 1. 機器人加入群組
+  if (event.type === 'join') {
+    const stats = store.getStats(actor.groupId);
+    return {
+      actor,
+      replies: [
+        {
+          type: 'text',
+          text: '👋 大家好！我是「產線安燈・改善對策 & 待辦小幫手」。建議將下方總覽卡片【設為公告（置頂）】，成員點按鈕就能隨時查看個人剩餘待辦、追蹤改善對策與統計！'
+        },
+        flex.buildDashboardCard(stats, actor.groupId)
+      ],
+      privatePush: null
+    };
+  }
+
+  // 2. Postback 互動按鈕事件
+  if (event.type === 'postback') {
+    const params = new URLSearchParams(event.postback?.data || '');
+    const action = params.get('action') || '';
+    const id = params.get('id') || '';
+    const targetGroupId = params.get('groupId') || actor.groupId;
+    actor.groupId = targetGroupId;
+
+    if (action === 'dashboard') {
+      return { actor, replies: [flex.buildDashboardCard(store.getStats(targetGroupId), targetGroupId)], privatePush: null };
+    }
+
+    if (action === 'my_todos') {
+      const result = await deliverPersonalTodos(actor, { simulated });
+      return { actor, ...result };
+    }
+
+    if (action === 'open_andons') {
+      const active = store.listAndons({ groupId: targetGroupId, status: 'active' });
+      return { actor, replies: [flex.buildOpenAndonsCarousel(active, targetGroupId)], privatePush: null };
+    }
+
+    if (action === 'list_cms') {
+      const activeCms = store.listCountermeasures({ groupId: targetGroupId, status: 'active' });
+      return { actor, replies: [flex.buildCountermeasuresCarousel(activeCms, targetGroupId)], privatePush: null };
+    }
+
+    if (action === 'andon_cms' && id) {
+      const cms = store.listCountermeasures({ andonId: id });
+      return {
+        actor,
+        replies: [
+          flex.buildCountermeasuresCarousel(
+            cms,
+            targetGroupId,
+            `安燈 ${id} 目前尚未建立改善對策，可輸入「/對策 ${id} 永久 改善內容 @負責人」新增！`
+          )
+        ],
+        privatePush: null
+      };
+    }
+
+    if (action === 'cm_status' && id) {
+      const nextStatus = params.get('status') || 'in_progress';
+      const patch = { status: nextStatus };
+      if (nextStatus === 'verified') {
+        patch.effectivenessNote = `由 ${actor.displayName} 透過 LINE 確認效果並驗證結案`;
+      }
+      const updated = store.updateCountermeasure(id, patch);
+      if (!updated) {
+        return { actor, replies: [{ type: 'text', text: `找不到改善對策 ${id}` }], privatePush: null };
+      }
+      const labelMap = {
+        planned: '📋 已擬定',
+        in_progress: '🔧 執行中',
+        verifying: '🧪 效果確認中',
+        verified: '✅ 已驗證結案'
+      };
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `🛠️ ${actor.displayName} 已將改善對策 ${updated.id}（${updated.andonId}）更新為「${labelMap[updated.status]}」` },
+          flex.buildCountermeasureCard(updated, targetGroupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (action === 'stats') {
+      return { actor, replies: [flex.buildStatsCard(store.getStats(targetGroupId), targetGroupId)], privatePush: null };
+    }
+
+    if (action === 'help') {
+      return { actor, replies: [flex.buildHelpCard(targetGroupId)], privatePush: null };
+    }
+
+    if (action === 'ack_andon' && id) {
+      const updated = store.updateAndon(id, {
+        status: 'in_progress',
+        assigneeId: actor.userId,
+        assigneeName: actor.displayName
+      });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${id}` }], privatePush: null };
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `🟡 ${actor.displayName} 已接手處理安燈 ${updated.id}（${updated.station}）` },
+          flex.buildAndonCard(updated, targetGroupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (action === 'resolve_andon' && id) {
+      const updated = store.updateAndon(id, {
+        status: 'resolved',
+        resolutionNote: `由 ${actor.displayName} 透過 LINE 標記復歸`
+      });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${id}` }], privatePush: null };
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `🟢 安燈 ${updated.id}（${updated.station}）已復歸結案！總耗時 ${updated.downtimeMinutes} 分鐘。別忘了追蹤後續改善對策！` },
+          flex.buildAndonCard(updated, targetGroupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (action === 'dismiss_andon' && id) {
+      const updated = store.updateAndon(id, {
+        status: 'dismissed',
+        dismissedBy: actor.displayName
+      });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${id}` }], privatePush: null };
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `🚫 ${actor.displayName} 已將 ${updated.id}「${updated.title}」標記為【非安燈（誤判）】，不計入任何安燈統計！` },
+          flex.buildAndonCard(updated, targetGroupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (action === 'restore_andon' && id) {
+      const updated = store.updateAndon(id, { status: 'open' });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${id}` }], privatePush: null };
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `↩️ ${actor.displayName} 已將 ${updated.id} 還原為有效安燈並重新納入統計！` },
+          flex.buildAndonCard(updated, targetGroupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (action === 'andon_to_todo' && id) {
+      const andon = store.getAndon(id);
+      if (!andon) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${id}` }], privatePush: null };
+      const todo = store.createTodo({
+        groupId: targetGroupId,
+        title: `[${andon.station}] 改善 ${andon.title}`,
+        assigneeId: actor.userId,
+        assigneeName: actor.displayName,
+        creatorId: actor.userId,
+        creatorName: actor.displayName,
+        priority: andon.severity,
+        linkedAndonId: andon.id
+      });
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `📋 已從安燈 ${andon.id} 建立待辦 ${todo.id} 並指派給 ${actor.displayName}` },
+          flex.buildTodoCard(todo, targetGroupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (action === 'start_todo' && id) {
+      const updated = store.updateTodo(id, { status: 'in_progress' });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `🔄 ${actor.displayName} 已開始處理待辦 ${updated.id}：${updated.title}` },
+          flex.buildTodoCard(updated, targetGroupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (action === 'complete_todo' && id) {
+      const updated = store.updateTodo(id, { status: 'done' });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
+      const summary = store.getPersonalSummary({
+        userId: actor.userId,
+        displayName: actor.displayName,
+        groupId: targetGroupId
+      });
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text: `✅ ${actor.displayName} 已完成待辦 ${updated.id}「${updated.title}」！目前您還剩 ${summary.remainingTodos.length} 項待辦、${summary.activeCountermeasures.length} 項改善對策。`
+          }
+        ],
+        privatePush: null
+      };
+    }
+
+    if (action === 'dismiss_todo' && id) {
+      const updated = store.updateTodo(id, { status: 'dismissed' });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `🚫 ${actor.displayName} 已將 ${updated.id}「${updated.title}」標記為【非待辦（誤判）】，不列入待辦統計！` },
+          flex.buildTodoCard(updated, targetGroupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (action === 'restore_todo' && id) {
+      const updated = store.updateTodo(id, { status: 'pending' });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `↩️ ${actor.displayName} 已將 ${updated.id} 還原為待辦事項！` },
+          flex.buildTodoCard(updated, targetGroupId)
+        ],
+        privatePush: null
+      };
+    }
+  }
+
+  // 3. 文字訊息事件
+  if (event.type === 'message' && event.message?.type === 'text') {
+    const text = (event.message.text || '').trim();
+    if (!text) return { actor, replies: [], privatePush: null };
+
+    if (/^\/?(?:看板|選單|安燈看板|總覽|menu|andon)$/i.test(text)) {
+      return { actor, replies: [flex.buildDashboardCard(store.getStats(actor.groupId), actor.groupId)], privatePush: null };
+    }
+
+    // 誤判排除：回覆「非安燈」「不是安燈」「誤判」或「/非安燈 AD-006」
+    const dismissMatch = text.match(/^\/?(?:非安燈|不是安燈|誤判|非異常|取消安燈|不統計)(?:\s+(AD-\d+))?$/i);
+    if (dismissMatch) {
+      const targetId = dismissMatch[1];
+      const target = targetId
+        ? store.getAndon(targetId)
+        : store.getLatestDismissableAndon(actor.groupId);
+      if (!target) {
+        return { actor, replies: [{ type: 'text', text: targetId ? `找不到安燈單號 ${targetId}` : '目前沒有可排除的安燈項目。' }], privatePush: null };
+      }
+      const updated = store.updateAndon(target.id, {
+        status: 'dismissed',
+        dismissedBy: actor.displayName
+      });
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `🚫 已將 ${updated.id}「${updated.title}」標記為【非安燈（誤判）】，完全不計入統計！` },
+          flex.buildAndonCard(updated, actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    // 誤判排除非待辦：回覆「非待辦」「不是待辦」「取消待辦」或「/非待辦 TD-007」
+    const dismissTodoMatch = text.match(/^\/?(?:非待辦|非代辦|不是待辦|不是代辦|取消待辦)(?:\s+(TD-\d+))?$/i);
+    if (dismissTodoMatch) {
+      const targetId = dismissTodoMatch[1];
+      const target = targetId ? store.getTodo(targetId) : store.getLatestDismissableTodo(actor.groupId);
+      if (!target) {
+        return { actor, replies: [{ type: 'text', text: targetId ? `找不到待辦單號 ${targetId}` : '目前沒有可移除的待辦項目。' }], privatePush: null };
+      }
+      const updated = store.updateTodo(target.id, { status: 'dismissed' });
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `🚫 已將 ${updated.id}「${updated.title}」標記為【非待辦（誤判）】，不列入待辦清單！` },
+          flex.buildTodoCard(updated, actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    // 還原誤判安燈：/還原 AD-006 或 TD-007
+    const restoreMatch = text.match(/^\/?(?:還原|恢復安燈|restore)\s+(AD-\d+|TD-\d+)$/i);
+    if (restoreMatch) {
+      const targetId = restoreMatch[1].toUpperCase();
+      if (targetId.startsWith('TD-')) {
+        const updated = store.updateTodo(targetId, { status: 'pending' });
+        if (!updated) return { actor, replies: [{ type: 'text', text: `找不到待辦單號 ${targetId}` }], privatePush: null };
+        return { actor, replies: [{ type: 'text', text: `↩️ 已將 ${updated.id} 還原為待辦事項！` }, flex.buildTodoCard(updated, actor.groupId)], privatePush: null };
+      }
+      const updated = store.updateAndon(targetId, { status: 'open' });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${targetId}` }], privatePush: null };
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `↩️ 已將 ${updated.id} 還原為有效安燈！` },
+          flex.buildAndonCard(updated, actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    // 管理自動偵測關鍵字
+    const addKwMatch = text.match(/^\/?(?:加關鍵字|新增關鍵字)\s+(.+)$/i);
+    if (addKwMatch) {
+      const kw = addKwMatch[1].trim();
+      store.addDetectionKeyword(kw, 'issueKeywords');
+      return { actor, replies: [{ type: 'text', text: `✅ 已新增安燈異常關鍵字「${kw}」，之後群組提到此詞將自動開啟安燈偵測！` }], privatePush: null };
+    }
+
+    const addHelpKwMatch = text.match(/^\/?(?:加求助詞|新增求助詞)\s+(.+)$/i);
+    if (addHelpKwMatch) {
+      const kw = addHelpKwMatch[1].trim();
+      store.addDetectionKeyword(kw, 'helpKeywords');
+      return { actor, replies: [{ type: 'text', text: `✅ 已新增安燈求助觸發詞「${kw}」！` }], privatePush: null };
+    }
+
+    const delKwMatch = text.match(/^\/?(?:刪關鍵字|移除關鍵字)\s+(.+)$/i);
+    if (delKwMatch) {
+      const kw = delKwMatch[1].trim();
+      store.removeDetectionKeyword(kw, 'issueKeywords');
+      store.removeDetectionKeyword(kw, 'helpKeywords');
+      return { actor, replies: [{ type: 'text', text: `🗑 已移除關鍵字「${kw}」` }], privatePush: null };
+    }
+
+    if (/^\/?(?:關鍵字|關鍵字列表|偵測規則)$/i.test(text)) {
+      const rules = store.getDetectionRules();
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text:
+              `🤖 自動安燈偵測：${rules.enabled ? '✅ 開啟中' : '⏸ 已暫停'}\n\n` +
+              `📌 異常關鍵字（${rules.issueKeywords.length}）：\n${rules.issueKeywords.slice(0, 25).join('、')}${rules.issueKeywords.length > 25 ? '…' : ''}\n\n` +
+              `📣 求助語氣詞（${rules.helpKeywords.length}）：\n${rules.helpKeywords.join('、')}\n\n` +
+              `💡 可輸入「/加關鍵字 詞彙」新增，或在 LIFF 看板管理。`
+          }
+        ],
+        privatePush: null
+      };
+    }
+
+    if (/^\/?(?:我的待辦|我的代辦|查待辦|待辦清單|my)$/i.test(text)) {
+      const result = await deliverPersonalTodos(actor, { simulated });
+      return { actor, ...result };
+    }
+
+    const otherTodoMatch = text.match(/^\/?(?:待辦|代辦|查待辦)\s+@(\S+)$/);
+    if (otherTodoMatch) {
+      const target = store.findMember(otherTodoMatch[1]);
+      const summary = store.getPersonalSummary({
+        userId: target?.userId || '',
+        displayName: target?.displayName || otherTodoMatch[1],
+        groupId: actor.groupId
+      });
+      return { actor, replies: [flex.buildPersonalTodoCard(summary, actor.groupId)], privatePush: null };
+    }
+
+    if (/^\/?(?:安燈列表|未結案安燈|查安燈|異常列表)$/i.test(text)) {
+      const active = store.listAndons({ groupId: actor.groupId, status: 'active' });
+      return { actor, replies: [flex.buildOpenAndonsCarousel(active, actor.groupId)], privatePush: null };
+    }
+
+    // 改善對策列表：對策追蹤 / 改善對策 / 查對策 AD-001
+    if (/^\/?(?:對策追蹤|改善追蹤|改善對策|對策列表|capa)$/i.test(text)) {
+      const activeCms = store.listCountermeasures({ groupId: actor.groupId, status: 'active' });
+      return { actor, replies: [flex.buildCountermeasuresCarousel(activeCms, actor.groupId)], privatePush: null };
+    }
+
+    const andonCmsQuery = text.match(/^\/?(?:對策追蹤|查對策|改善對策)\s+(AD-\d+)$/i);
+    if (andonCmsQuery) {
+      const aid = andonCmsQuery[1].toUpperCase();
+      const cms = store.listCountermeasures({ andonId: aid });
+      return {
+        actor,
+        replies: [
+          flex.buildCountermeasuresCarousel(cms, actor.groupId, `安燈 ${aid} 尚未建立改善對策。`)
+        ],
+        privatePush: null
+      };
+    }
+
+    // 記錄真因：/真因 AD-001 真因說明
+    const rootCauseMatch = text.match(/^\/?(?:真因|原因|rootcause)\s+(AD-\d+)\s+(.+)$/i);
+    if (rootCauseMatch) {
+      const updated = store.updateAndon(rootCauseMatch[1], { rootCause: rootCauseMatch[2].trim() });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${rootCauseMatch[1]}` }], privatePush: null };
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `🔎 已更新安燈 ${updated.id} 真因分析` },
+          flex.buildAndonCard(updated, actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    // 新增改善對策：/對策 AD-001 [暫時/永久/水平] 對策內容 [@負責人] [期限]
+    if (/^\/?(?:對策|改善對策|capa)\s+AD-\d+/i.test(text)) {
+      const parsed = parseCountermeasureCommand(text);
+      if (parsed) {
+        const andon = store.getAndon(parsed.andonId);
+        if (!andon) {
+          return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${parsed.andonId}` }], privatePush: null };
+        }
+        const created = store.createCountermeasure({
+          groupId: actor.groupId,
+          ...parsed,
+          creatorId: actor.userId,
+          creatorName: actor.displayName
+        });
+        return {
+          actor,
+          replies: [
+            { type: 'text', text: `🛠️ 已為安燈 ${created.andonId} 建立${created.type} ${created.id}（負責：${created.ownerName}）` },
+            flex.buildCountermeasureCard(created, actor.groupId)
+          ],
+          privatePush: null
+        };
+      }
+    }
+
+    // 驗證結案對策：/驗證 CM-001 驗證結果說明
+    const verifyMatch = text.match(/^\/?(?:驗證|結案對策|verify)\s+(CM-\d+)(?:\s+(.+))?$/i);
+    if (verifyMatch) {
+      const updated = store.updateCountermeasure(verifyMatch[1], {
+        status: 'verified',
+        effectivenessNote: verifyMatch[2]?.trim() || `由 ${actor.displayName} 驗證確認有效結案`
+      });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到對策單號 ${verifyMatch[1]}` }], privatePush: null };
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `✅ 改善對策 ${updated.id}（${updated.andonId}）已完成效果驗證結案！` },
+          flex.buildCountermeasureCard(updated, actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (/^\/?(?:統計|安燈統計|報表|stats)$/i.test(text)) {
+      return { actor, replies: [flex.buildStatsCard(store.getStats(actor.groupId), actor.groupId)], privatePush: null };
+    }
+
+    if (/^\/?(?:晨報|早會晨報|早會報表|日報|digest)$/i.test(text)) {
+      return { actor, replies: [buildDailyDigestForGroup(actor.groupId)], privatePush: null };
+    }
+
+    if (/^\/?(?:說明|指令|幫助|help)$/i.test(text)) {
+      return { actor, replies: [flex.buildHelpCard(actor.groupId)], privatePush: null };
+    }
+
+    if (/^\/?(?:安燈|andon)\s+/i.test(text)) {
+      const parsed = parseAndonCommand(text);
+      if (parsed) {
+        const created = store.createAndon({
+          groupId: actor.groupId,
+          ...parsed,
+          reporterId: actor.userId,
+          reporterName: actor.displayName
+        });
+        return { actor, replies: [flex.buildAndonCard(created, actor.groupId)], privatePush: null };
+      }
+    }
+
+    if (/^\/?(?:待辦|代辦|todo)\s+/i.test(text)) {
+      const parsed = parseTodoCommand(text);
+      if (parsed) {
+        const created = store.createTodo({
+          groupId: actor.groupId,
+          ...parsed,
+          creatorId: actor.userId,
+          creatorName: actor.displayName
+        });
+        return { actor, replies: [flex.buildTodoCard(created, actor.groupId)], privatePush: null };
+      }
+    }
+
+    const ackMatch = text.match(/^\/?(?:接手|認領|處理)\s+(AD-\d+)/i);
+    if (ackMatch) {
+      const updated = store.updateAndon(ackMatch[1], {
+        status: 'in_progress',
+        assigneeId: actor.userId,
+        assigneeName: actor.displayName
+      });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${ackMatch[1]}` }], privatePush: null };
+      return { actor, replies: [flex.buildAndonCard(updated, actor.groupId)], privatePush: null };
+    }
+
+    const resolveMatch = text.match(/^\/?(?:復歸|結案|解除)\s+(AD-\d+)(?:\s+(.+))?$/i);
+    if (resolveMatch) {
+      const updated = store.updateAndon(resolveMatch[1], {
+        status: 'resolved',
+        resolutionNote: resolveMatch[2] || `由 ${actor.displayName} 復歸結案`
+      });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${resolveMatch[1]}` }], privatePush: null };
+      return { actor, replies: [flex.buildAndonCard(updated, actor.groupId)], privatePush: null };
+    }
+
+    const doneMatch = text.match(/^\/?(?:完成|已回覆|done)\s+(TD-\d+)(?:\s+(.+))?$/i);
+    if (doneMatch) {
+      const updated = store.updateTodo(doneMatch[1], {
+        status: 'done',
+        ...(doneMatch[2] ? { replyNote: doneMatch[2].trim() } : {})
+      });
+      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到待辦單號 ${doneMatch[1]}` }], privatePush: null };
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text: `✅ 已完成待辦 ${updated.id}「${updated.title}」${updated.replyNote ? `\n💬 回覆紀錄：${updated.replyNote}` : ''}`
+          }
+        ],
+        privatePush: null
+      };
+    }
+
+    // ===== 智慧分流：1) 含安燈異常詞 → 開啟安燈；2) 非安燈 @成員 交辦（含預計何時回覆）→ 自動建待辦；3) 純求助詞 → 開啟安燈 =====
+    const andonDetected = detectAndonFromText(text, store.getDetectionRules());
+    const todoDetected = detectNonAndonTodoFromText(text, {
+      knownMembers: store.listMembers(actor.groupId)
+    });
+
+    if (andonDetected && andonDetected.issueHits.length > 0) {
+      const created = store.createAndon({
+        groupId: actor.groupId,
+        ...andonDetected,
+        autoDetected: true,
+        reporterId: actor.userId,
+        reporterName: actor.displayName
+      });
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text: `🤖 自動偵測到【${andonDetected.matchedKeywords.join('、')}】，已開啟安燈 ${created.id}（${created.station}・${created.category}）！若為誤判，請點卡片「🚫 非安燈」或直接回覆「非安燈」即不統計。`
+          },
+          flex.buildAndonCard(created, actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (todoDetected) {
+      const created = store.createTodo({
+        groupId: actor.groupId,
+        ...todoDetected,
+        creatorId: actor.userId,
+        creatorName: actor.displayName
+      });
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text: `📋 已自動建立非安燈交辦待辦 ${created.id}（負責：${created.assigneeName}${created.expectedReply ? `｜預計回覆：${created.expectedReply}` : ''}）！若非待辦請點「🚫 非待辦」或回覆「非待辦」。`
+          },
+          flex.buildTodoCard(created, actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (andonDetected) {
+      const created = store.createAndon({
+        groupId: actor.groupId,
+        ...andonDetected,
+        autoDetected: true,
+        reporterId: actor.userId,
+        reporterName: actor.displayName
+      });
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text: `🤖 自動偵測到【${andonDetected.matchedKeywords.join('、')}】，已開啟安燈 ${created.id}（${created.station}・${created.category}）！若為誤判，請點卡片「🚫 非安燈」或直接回覆「非安燈」即不統計。`
+          },
+          flex.buildAndonCard(created, actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (actor.sourceType === 'user') {
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: '輸入「看板」、「我的待辦」、「對策追蹤」、「統計」或「說明」即可快速操作喔！' },
+          flex.buildDashboardCard(store.getStats(actor.groupId), actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+  }
+
+  return { actor, replies: [], privatePush: null };
+}
+
+async function handleWebhookEvents(events, { simulated = false } = {}) {
+  const results = [];
+  for (const event of events || []) {
+    const out = await processSingleEvent(event, { simulated });
+    if (!simulated && event.replyToken && out.replies.length > 0 && config.isLineConfigured()) {
+      const res = await lineClient.replyMessage(event.replyToken, out.replies);
+      if (!res.ok) {
+        console.error('[LINE] replyMessage 失敗:', res.error);
+      }
+    }
+    results.push(out);
+  }
+  return results;
+}
+
+module.exports = {
+  handleWebhookEvents,
+  processSingleEvent
+};
