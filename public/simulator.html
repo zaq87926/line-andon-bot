@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LINE 群組安燈 & 待辦機器人｜互動模擬測試台</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    html, body {
+      height: 100%;
+      overflow: hidden;
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-rows: 54px 1fr;
+      height: 100vh;
+    }
+
+    .top-bar {
+      background: #0f172a;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      gap: 12px;
+      border-bottom: 1px solid #1e293b;
+    }
+
+    .top-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 15px;
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(380px, 1.05fr) minmax(360px, 0.95fr);
+      height: 100%;
+      overflow: hidden;
+    }
+
+    @media (max-width: 920px) {
+      html, body { overflow: auto; height: auto; }
+      .app-shell { height: auto; }
+      .workspace { grid-template-columns: 1fr; height: auto; }
+      .line-panel, .right-panel { height: 78vh; }
+    }
+
+    /* ===== Left: LINE Group Simulator ===== */
+    .line-panel {
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid #cbd5e1;
+      background: #7494c0;
+      min-height: 0;
+    }
+
+    .line-header {
+      background: #233044;
+      color: #fff;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .actor-bar {
+      background: #1e293b;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid #334155;
+    }
+
+    .actor-label {
+      color: #94a3b8;
+      font-size: 11px;
+      font-weight: 700;
+      margin-right: 4px;
+    }
+
+    .actor-pill {
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .actor-pill.active {
+      background: var(--line-green);
+      border-color: var(--line-green);
+      color: #fff;
+    }
+
+    .pinned-banner {
+      background: rgba(15, 23, 42, 0.88);
+      color: #fff;
+      padding: 8px 12px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      backdrop-filter: blur(6px);
+    }
+
+    .chat-stream {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .msg-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      max-width: 100%;
+    }
+
+    .msg-row.me {
+      flex-direction: row-reverse;
+    }
+
+    .avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-weight: 800;
+      font-size: 13px;
+      flex-shrink: 0;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+    }
+
+    .msg-col {
+      display: flex;
+      flex-direction: column;
+      max-width: 85%;
+    }
+
+    .msg-row.me .msg-col {
+      align-items: flex-end;
+    }
+
+    .sender-name {
+      font-size: 11px;
+      color: #e2e8f0;
+      margin-bottom: 3px;
+      font-weight: 600;
+    }
+
+    .text-bubble {
+      background: #fff;
+      color: #0f172a;
+      padding: 9px 12px;
+      border-radius: 14px;
+      font-size: 13px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+    }
+
+    .msg-row.me .text-bubble {
+      background: #8de055;
+    }
+
+    /* Flex Renderer */
+    .flex-carousel {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      padding-bottom: 6px;
+      max-width: 100%;
+    }
+
+    .flex-bubble {
+      background: #fff;
+      border-radius: 14px;
+      overflow: hidden;
+      width: 295px;
+      min-width: 270px;
+      max-width: 100%;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.22);
+      flex-shrink: 0;
+    }
+
+    .flex-bubble.mega {
+      width: 325px;
+    }
+
+    .flex-btn {
+      width: 100%;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      text-align: center;
+      transition: filter 0.12s;
+    }
+
+    .flex-btn:hover {
+      filter: brightness(0.94);
+    }
+
+    .flex-btn.secondary {
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+
+    .flex-btn.link {
+      background: transparent;
+      color: #2563eb;
+    }
+
+    .quick-bar {
+      background: #f1f5f9;
+      padding: 7px 10px;
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      border-top: 1px solid #cbd5e1;
+    }
+
+    .quick-chip {
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #1e293b;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .quick-chip:hover {
+      background: #e2e8f0;
+    }
+
+    .chat-input-bar {
+      background: #fff;
+      padding: 10px;
+      display: flex;
+      gap: 8px;
+      border-top: 1px solid #e2e8f0;
+    }
+
+    .chat-input-bar input {
+      flex: 1;
+      border: 1px solid #cbd5e1;
+      border-radius: 999px;
+      padding: 9px 14px;
+      font-size: 13px;
+      outline: none;
+    }
+
+    .chat-input-bar input:focus {
+      border-color: var(--line-green);
+    }
+
+    /* ===== Right Panel ===== */
+    .right-panel {
+      display: flex;
+      flex-direction: column;
+      background: #f8fafc;
+      min-height: 0;
+    }
+
+    .right-tabs {
+      background: #fff;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      padding: 6px 10px 0;
+      gap: 4px;
+    }
+
+    .rtab {
+      border: none;
+      background: transparent;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #64748b;
+      border-bottom: 3px solid transparent;
+      cursor: pointer;
+    }
+
+    .rtab.active {
+      color: var(--primary);
+      border-bottom-color: var(--primary);
+    }
+
+    .right-body {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .right-pane {
+      display: none;
+      height: 100%;
+      overflow-y: auto;
+    }
+
+    .right-pane.active {
+      display: block;
+    }
+
+    #liffFrame {
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: #f1f5f9;
+    }
+
+    .inbox-list {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="top-title">
+        <span>🏭</span>
+        <span>LINE 群組安燈 & 待辦機器人 — 雙視窗模擬測試台</span>
+      </div>
+      <div class="top-actions">
+        <a class="btn btn-teal btn-sm" href="/liff.html" target="_blank">📱 獨立開 LIFF 看板</a>
+        <button class="btn btn-ghost btn-sm" style="background:#1e293b;color:#fff;border-color:#334155;" onclick="resetDemo()">↺ 重設示範資料</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- 左側：LINE 群組聊天模擬 -->
+      <section class="line-panel">
+        <div class="line-header">
+          <div>
+            <div style="font-weight:800;font-size:14px;">一廠 SMT & 組裝產線安燈群 (5)</div>
+            <div style="font-size:11px;color:#94a3b8;">已加入：產線安燈機器人 Bot</div>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="sendText('看板')">📌 呼叫置頂看板</button>
+        </div>
+
+        <div class="actor-bar" id="actorBar">
+          <span class="actor-label">目前模擬成員：</span>
+        </div>
+
+        <div class="pinned-banner">
+          <span>📌 群組公告：點擊右側按鈕即可查看「自己的剩餘待辦」，不洗版！</span>
+          <button class="btn btn-green btn-sm" style="padding:4px 10px;font-size:11px;" onclick="sendPostback('action=my_todos&groupId=DEMO-GROUP-01', '👤 查看我的待辦')">👤 我的待辦</button>
+        </div>
+
+        <div class="chat-stream" id="chatStream"></div>
+
+        <div class="quick-bar">
+          <button class="quick-chip" onclick="sendText('SOP1 無法裝配，孔位偏掉，請協助處理')">🤖 測：SOP1無法裝配</button>
+          <button class="quick-chip" onclick="sendText('組裝2站外殼掉漆嚴重，請協助處理')">🎨 測：掉漆異常</button>
+          <button class="quick-chip" onclick="sendText('非安燈')">🚫 回覆：非安燈</button>
+          <button class="quick-chip" onclick="sendText('@王大明 確認一下這批螺絲報價單，預計明天下午3點回覆')">📋 測：@王大明交辦回覆</button>
+          <button class="quick-chip" onclick="sendText('非待辦')">🚫 回覆：非待辦</button>
+          <button class="quick-chip" onclick="sendText('我的待辦')">👤 我的待辦</button>
+          <button class="quick-chip" onclick="sendText('對策追蹤')">🛠️ 改善對策追蹤</button>
+          <button class="quick-chip" onclick="sendText('晨報')">🌅 早會晨報</button>
+          <button class="quick-chip" onclick="sendText('統計')">📊 統計報表</button>
+        </div>
+
+        <form class="chat-input-bar" id="chatForm">
+          <input id="chatInput" placeholder="輸入指令，例如：我的待辦、/安燈 SMT-A線 缺料 缺電容 @陳小美、統計..." autocomplete="off" />
+          <button class="btn btn-green" type="submit" style="background:var(--line-green);border-radius:999px;padding:8px 18px;">傳送</button>
+        </form>
+      </section>
+
+      <!-- 右側：LIFF 看板 & 私訊箱 & 串接狀態 -->
+      <section class="right-panel">
+        <div class="right-tabs">
+          <button class="rtab active" data-pane="paneLiff" onclick="switchRightTab('paneLiff')">📱 LIFF 個人看板</button>
+          <button class="rtab" data-pane="paneInbox" onclick="switchRightTab('paneInbox')">📩 個人私訊箱 <span id="inboxBadge" class="badge badge-blue" style="margin-left:4px;">0</span></button>
+          <button class="rtab" data-pane="paneSetup" onclick="switchRightTab('paneSetup')">⚙️ 串接與同步</button>
+        </div>
+
+        <div class="right-body">
+          <div class="right-pane active" id="paneLiff">
+            <iframe id="liffFrame" src="/liff.html?tab=my&groupId=DEMO-GROUP-01"></iframe>
+          </div>
+
+          <div class="right-pane" id="paneInbox">
+            <div class="inbox-list" id="inboxList">
+              <div class="card" style="text-align:center;color:#64748b;font-size:13px;">
+                當成員在群組點擊「👤 查看我的待辦」時，Bot 會把個人清單私訊推播到這裡（1 對 1 聊天室），避免洗版群組！
+              </div>
+            </div>
+          </div>
+
+          <div class="right-pane" id="paneSetup">
+            <div style="padding:16px;display:flex;flex-direction:column;gap:12px;" id="setupPanel"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const sim = {
+      groupId: 'DEMO-GROUP-01',
+      members: [],
+      currentUser: null,
+      config: null
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.remove('show'), 2500);
+    }
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, {
+        headers: { 'Content-Type': 'application/json' },
+        ...options
+      });
+      return res.json();
+    }
+
+    function switchRightTab(paneId) {
+      document.querySelectorAll('.rtab').forEach((b) => b.classList.toggle('active', b.dataset.pane === paneId));
+      document.querySelectorAll('.right-pane').forEach((p) => p.classList.toggle('active', p.id === paneId));
+    }
+
+    function syncLiffIframe(tab) {
+      const frame = document.getElementById('liffFrame');
+      if (frame?.contentWindow && sim.currentUser) {
+        frame.contentWindow.postMessage(
+          { type: 'SIM_SYNC', userId: sim.currentUser.userId, tab },
+          '*'
+        );
+      }
+    }
+
+    function renderActorBar() {
+      const bar = document.getElementById('actorBar');
+      bar.innerHTML =
+        '<span class="actor-label">目前模擬成員：</span>' +
+        sim.members
+          .map(
+            (m) => `
+          <button class="actor-pill ${m.userId === sim.currentUser?.userId ? 'active' : ''}" onclick="selectActor('${esc(m.userId)}')">
+            <span style="width:8px;height:8px;border-radius:50%;background:${m.avatarColor};display:inline-block;"></span>
+            ${esc(m.displayName)}（${esc(m.role)}）
+          </button>
+        `
+          )
+          .join('');
+    }
+
+    async function selectActor(userId) {
+      sim.currentUser = sim.members.find((m) => m.userId === userId) || sim.members[0];
+      renderActorBar();
+      syncLiffIframe();
+      await refreshInboxAndSetup();
+      showToast(`已切換為「${sim.currentUser.displayName}」身分`);
+    }
+
+    function appendMessage({ isMe, senderName, avatarText, avatarColor, message }) {
+      const stream = document.getElementById('chatStream');
+      const row = document.createElement('div');
+      row.className = `msg-row ${isMe ? 'me' : ''}`;
+
+      const avatar = document.createElement('div');
+      avatar.className = 'avatar';
+      avatar.style.background = avatarColor || '#0f172a';
+      avatar.textContent = avatarText || '🤖';
+
+      const col = document.createElement('div');
+      col.className = 'msg-col';
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'sender-name';
+      nameEl.textContent = senderName;
+      col.appendChild(nameEl);
+
+      if (message.type === 'text') {
+        const bubble = document.createElement('div');
+        bubble.className = 'text-bubble';
+        bubble.textContent = message.text;
+        col.appendChild(bubble);
+      } else if (message.type === 'flex') {
+        col.appendChild(renderFlexContainer(message.contents));
+      }
+
+      row.appendChild(avatar);
+      row.appendChild(col);
+      stream.appendChild(row);
+      stream.scrollTop = stream.scrollHeight;
+    }
+
+    // ===== 完整 LINE Flex Message 渲染器 =====
+    function renderFlexContainer(contents) {
+      if (contents.type === 'carousel') {
+        const wrap = document.createElement('div');
+        wrap.className = 'flex-carousel';
+        for (const bubble of contents.contents || []) {
+          wrap.appendChild(renderFlexBubble(bubble));
+        }
+        return wrap;
+      }
+      return renderFlexBubble(contents);
+    }
+
+    function renderFlexBubble(b) {
+      const el = document.createElement('div');
+      el.className = `flex-bubble ${b.size === 'mega' ? 'mega' : ''}`;
+      if (b.header) el.appendChild(renderFlexNode(b.header));
+      if (b.body) el.appendChild(renderFlexNode(b.body));
+      if (b.footer) el.appendChild(renderFlexNode(b.footer));
+      return el;
+    }
+
+    function sizeToPx(s) {
+      return { xxs: '11px', xs: '12px', sm: '13px', md: '14px', lg: '16px', xl: '20px' }[s] || '13px';
+    }
+
+    function spacingToPx(s) {
+      return { xs: '4px', sm: '8px', md: '12px', lg: '16px' }[s] || '0px';
+    }
+
+    function renderFlexNode(node) {
+      if (!node) return document.createTextNode('');
+
+      if (node.type === 'separator') {
+        const hr = document.createElement('hr');
+        hr.style.border = 'none';
+        hr.style.borderTop = '1px solid #e2e8f0';
+        hr.style.margin = node.margin ? `${spacingToPx(node.margin)} 0` : '6px 0';
+        return hr;
+      }
+
+      if (node.type === 'text') {
+        const t = document.createElement('div');
+        t.textContent = node.text || '';
+        t.style.fontSize = sizeToPx(node.size);
+        if (node.color) t.style.color = node.color;
+        if (node.weight === 'bold') t.style.fontWeight = '700';
+        if (node.align) t.style.textAlign = node.align;
+        if (node.margin) t.style.marginTop = spacingToPx(node.margin);
+        if (node.flex != null) t.style.flex = String(node.flex);
+        t.style.wordBreak = 'break-word';
+        return t;
+      }
+
+      if (node.type === 'button') {
+        const btn = document.createElement('button');
+        btn.className = `flex-btn ${node.style || 'primary'}`;
+        btn.textContent = node.action?.label || '按鈕';
+        if (node.style === 'primary') {
+          btn.style.background = node.color || '#2563eb';
+          btn.style.color = '#fff';
+        }
+        if (node.flex != null) btn.style.flex = String(node.flex);
+        btn.addEventListener('click', () => handleFlexAction(node.action));
+        return btn;
+      }
+
+      if (node.type === 'box') {
+        const box = document.createElement('div');
+        box.style.display = 'flex';
+        box.style.flexDirection = node.layout === 'horizontal' ? 'row' : 'column';
+        if (node.spacing) box.style.gap = spacingToPx(node.spacing);
+        if (node.backgroundColor) box.style.background = node.backgroundColor;
+        if (node.paddingAll) box.style.padding = node.paddingAll;
+        if (node.cornerRadius) box.style.borderRadius = node.cornerRadius;
+        if (node.alignItems) box.style.alignItems = node.alignItems;
+        if (node.justifyContent) box.style.justifyContent = node.justifyContent;
+        if (node.margin) box.style.marginTop = spacingToPx(node.margin);
+        if (node.flex != null) box.style.flex = String(node.flex);
+        for (const child of node.contents || []) {
+          box.appendChild(renderFlexNode(child));
+        }
+        return box;
+      }
+
+      return document.createElement('div');
+    }
+
+    function handleFlexAction(action) {
+      if (!action) return;
+      if (action.type === 'postback') {
+        sendPostback(action.data, action.displayText || action.label);
+      } else if (action.type === 'uri') {
+        try {
+          const u = new URL(action.uri, location.origin);
+          const tab = u.searchParams.get('tab') || 'my';
+          switchRightTab('paneLiff');
+          syncLiffIframe(tab);
+          showToast(`📱 已為「${sim.currentUser.displayName}」開啟 LIFF 看板`);
+        } catch {
+          window.open(action.uri, '_blank');
+        }
+      } else if (action.type === 'message') {
+        sendText(action.text);
+      }
+    }
+
+    async function sendText(text) {
+      const trimmed = String(text || '').trim();
+      if (!trimmed || !sim.currentUser) return;
+      appendMessage({
+        isMe: true,
+        senderName: `${sim.currentUser.displayName}（${sim.currentUser.role}）`,
+        avatarText: sim.currentUser.displayName.slice(0, 1),
+        avatarColor: sim.currentUser.avatarColor,
+        message: { type: 'text', text: trimmed }
+      });
+
+      const res = await api('/api/sim/event', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'message',
+          groupId: sim.groupId,
+          userId: sim.currentUser.userId,
+          displayName: sim.currentUser.displayName,
+          text: trimmed
+        })
+      });
+      handleBotResponse(res);
+    }
+
+    async function sendPostback(data, label) {
+      if (!sim.currentUser) return;
+      if (label) {
+        appendMessage({
+          isMe: true,
+          senderName: `${sim.currentUser.displayName}（點擊按鈕）`,
+          avatarText: sim.currentUser.displayName.slice(0, 1),
+          avatarColor: sim.currentUser.avatarColor,
+          message: { type: 'text', text: `[點擊] ${label}` }
+        });
+      }
+      const res = await api('/api/sim/event', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'postback',
+          groupId: sim.groupId,
+          userId: sim.currentUser.userId,
+          displayName: sim.currentUser.displayName,
+          data
+        })
+      });
+      handleBotResponse(res);
+    }
+
+    async function handleBotResponse(res) {
+      for (const msg of res.replies || []) {
+        appendMessage({
+          isMe: false,
+          senderName: '🏭 產線安燈機器人 Bot',
+          avatarText: '🤖',
+          avatarColor: '#0f766e',
+          message: msg
+        });
+      }
+      syncLiffIframe();
+      await refreshInboxAndSetup();
+    }
+
+    async function refreshInboxAndSetup() {
+      const qs = new URLSearchParams({
+        groupId: sim.groupId,
+        userId: sim.currentUser?.userId || ''
+      });
+      const data = await api(`/api/bootstrap?${qs}`);
+
+      // 更新私訊箱
+      const inbox = data.privateInbox || [];
+      document.getElementById('inboxBadge').textContent = inbox.length;
+      const inboxEl = document.getElementById('inboxList');
+      if (!inbox.length) {
+        inboxEl.innerHTML = `
+          <div class="card" style="text-align:center;color:#64748b;font-size:13px;">
+            目前「<b>${esc(sim.currentUser?.displayName || '')}</b>」的 1 對 1 私訊箱是空的。<br/>
+            試著在左側群組點擊「👤 查看我的待辦」，Bot 會私訊個人清單到這裡！
+          </div>
+        `;
+      } else {
+        inboxEl.innerHTML = '';
+        for (const item of inbox) {
+          const box = document.createElement('div');
+          box.className = 'card';
+          const meta = document.createElement('div');
+          meta.style.cssText = 'font-size:11px;color:#64748b;margin-bottom:8px;';
+          meta.textContent = `📩 私訊給 ${item.displayName}｜${new Date(item.createdAt).toLocaleTimeString('zh-TW')}`;
+          box.appendChild(meta);
+          box.appendChild(renderFlexContainer(item.message.contents));
+          inboxEl.appendChild(box);
+        }
+      }
+
+      // 更新串接狀態頁
+      const setup = document.getElementById('setupPanel');
+      const webhookUrl = `${location.origin}/webhook`;
+      const liffEndpoint = `${location.origin}/liff.html`;
+      setup.innerHTML = `
+        <div class="card">
+          <h3 style="font-size:14px;margin-bottom:8px;">🔗 LINE Bot 串接狀態</h3>
+          <p style="font-size:12px;color:#475569;margin-bottom:8px;">
+            目前狀態：<b>${data.config.lineConfigured ? '✅ 已填寫 LINE 憑證' : '🧪 本機模擬模式（尚未設定 .env）'}</b>
+          </p>
+          <div style="font-size:12px;background:#f1f5f9;padding:8px 10px;border-radius:8px;margin-bottom:6px;">
+            <div><b>Webhook URL：</b><code>${esc(webhookUrl)}</code></div>
+            <div><b>LIFF Endpoint：</b><code>${esc(liffEndpoint)}</code></div>
+          </div>
+          <p style="font-size:11px;color:#64748b;">
+            正式部署到 Render / Railway 後，將公開 HTTPS 網址填入 LINE Developers 的 Webhook 與 LIFF Endpoint 即可上線使用。詳細步驟請看專案 <code>README.md</code>。
+          </p>
+        </div>
+
+        <div class="card">
+          <h3 style="font-size:14px;margin-bottom:8px;">📑 Google 試算表同步狀態</h3>
+          <p style="font-size:12px;color:#475569;margin-bottom:8px;">
+            模式：<b>${esc(data.stats.sync.mode)}</b><br/>
+            訊息：${esc(data.stats.sync.lastSyncMessage)}
+          </p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-teal btn-sm" onclick="manualSync()">☁️ 立即同步試算表</button>
+            <a class="btn btn-ghost btn-sm" href="/api/export/andons.csv">📥 下載安燈 CSV</a>
+            <a class="btn btn-ghost btn-sm" href="/api/export/countermeasures.csv">📥 下載改善對策 CSV</a>
+            <a class="btn btn-ghost btn-sm" href="/api/export/todos.csv">📥 下載待辦 CSV</a>
+          </div>
+        </div>
+      `;
+    }
+
+    async function manualSync() {
+      const res = await api('/api/sync/sheets', { method: 'POST' });
+      showToast(res.message || '同步完成');
+      await refreshInboxAndSetup();
+    }
+
+    async function resetDemo() {
+      if (!confirm('確定要將安燈與待辦重設回預設範例資料嗎？')) return;
+      await api('/api/sim/reset', { method: 'POST' });
+      document.getElementById('chatStream').innerHTML = '';
+      await boot();
+      showToast('已重設為預設產線示範資料');
+    }
+
+    function fillInput(text) {
+      const inp = document.getElementById('chatInput');
+      inp.value = text;
+      inp.focus();
+    }
+
+    document.getElementById('chatForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('chatInput');
+      const v = inp.value.trim();
+      if (!v) return;
+      inp.value = '';
+      sendText(v);
+    });
+
+    async function boot() {
+      const data = await api(`/api/bootstrap?groupId=${sim.groupId}`);
+      sim.members = data.members;
+      sim.currentUser = data.members[0];
+      renderActorBar();
+
+      // 模擬機器人進群組時自動貼出的置頂總覽卡
+      const joinRes = await api('/api/sim/event', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'join',
+          groupId: sim.groupId,
+          userId: sim.currentUser.userId,
+          displayName: sim.currentUser.displayName
+        })
+      });
+      await handleBotResponse(joinRes);
+    }
+
+    boot();
+  </script>
+</body>
+</html>

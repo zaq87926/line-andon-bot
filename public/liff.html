@@ -1,0 +1,2099 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>產線安燈・改善對策 & 個人待辦看板｜LINE LIFF</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    body {
+      padding-bottom: 92px;
+      background:
+        radial-gradient(circle at 0% 0%, rgba(37, 99, 235, 0.06), transparent 42%),
+        radial-gradient(circle at 100% 0%, rgba(124, 58, 237, 0.06), transparent 42%),
+        var(--bg);
+      min-height: 100vh;
+    }
+
+    /* ===== Top Header ===== */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      color: #fff;
+      padding: 12px 16px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .topbar-inner {
+      max-width: 880px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .brand-logo {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 4px 14px rgba(59, 130, 246, 0.4);
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: #94a3b8;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .user-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 4px 10px 4px 5px;
+      border-radius: 999px;
+      transition: background 0.15s;
+    }
+
+    .user-pill:hover { background: rgba(255, 255, 255, 0.16); }
+
+    .user-avatar {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+      font-weight: 800;
+      color: #fff;
+      flex-shrink: 0;
+    }
+
+    .user-pill select {
+      background: transparent;
+      border: none;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      outline: none;
+      cursor: pointer;
+      max-width: 145px;
+    }
+
+    .user-pill select option { color: #0f172a; }
+
+    .container {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+
+    .file-warning {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #92400e;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 12px;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* ===== Hero Personal Card ===== */
+    .hero-card {
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #312e81 100%);
+      color: #fff;
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      margin-bottom: 18px;
+      box-shadow: 0 14px 32px rgba(30, 58, 138, 0.24);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .hero-card::before {
+      content: '';
+      position: absolute;
+      width: 220px;
+      height: 220px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(96, 165, 250, 0.25), transparent 70%);
+      top: -90px;
+      right: -50px;
+      pointer-events: none;
+    }
+
+    .hero-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .hero-greeting {
+      font-size: 12px;
+      color: #93c5fd;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .hero-name {
+      font-size: 21px;
+      font-weight: 800;
+      margin: 2px 0 6px;
+      letter-spacing: -0.02em;
+    }
+
+    .hero-metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .hero-stat-pill {
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 5px 11px;
+      border-radius: 10px;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .hero-stat-pill b { font-size: 14px; font-weight: 800; }
+
+    .ring-wrap {
+      position: relative;
+      width: 74px;
+      height: 74px;
+      flex-shrink: 0;
+    }
+
+    .ring-wrap svg {
+      transform: rotate(-90deg);
+      width: 74px;
+      height: 74px;
+    }
+
+    .ring-label {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      font-weight: 800;
+      line-height: 1.1;
+    }
+
+    .ring-label span {
+      font-size: 9px;
+      color: #cbd5e1;
+      font-weight: 600;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      position: relative;
+      z-index: 1;
+    }
+
+    .hero-btn {
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      backdrop-filter: blur(6px);
+    }
+    .hero-btn:hover { background: rgba(255, 255, 255, 0.22); }
+
+    /* ===== KPI Strip ===== */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    @media (max-width: 600px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 13px 14px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .kpi-val {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      margin-top: 2px;
+    }
+
+    .kpi-sub { font-size: 11px; color: var(--text-muted); }
+
+    /* ===== Section Header & Filters ===== */
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 18px 0 10px;
+      flex-wrap: wrap;
+    }
+
+    .section-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      letter-spacing: -0.01em;
+    }
+
+    .count-pill {
+      background: #e2e8f0;
+      color: #334155;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .filter-scroll {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .chip {
+      border: 1px solid var(--border-strong);
+      background: #fff;
+      color: var(--text-secondary);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .chip:hover { background: #f8fafc; color: var(--text); }
+
+    .chip.active {
+      background: #0f172a;
+      color: #fff;
+      border-color: #0f172a;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.18);
+    }
+
+    /* ===== Item Cards ===== */
+    .item-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .andon-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px 16px;
+      box-shadow: var(--shadow-sm);
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.15s, box-shadow 0.15s;
+    }
+
+    .andon-card:hover { box-shadow: var(--shadow-md); }
+
+    .andon-card::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 4px;
+      background: var(--red);
+    }
+
+    .andon-card.in_progress::before { background: var(--amber); }
+    .andon-card.resolved::before { background: var(--green); }
+    .andon-card.dismissed::before { background: #94a3b8; }
+    .andon-card.resolved { opacity: 0.92; }
+    .andon-card.dismissed { opacity: 0.72; background: #f8fafc; }
+
+    .cm-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px 16px;
+      box-shadow: var(--shadow-sm);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .cm-card::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 4px;
+      background: var(--purple);
+    }
+
+    .cm-card.overdue {
+      border-color: rgba(225, 29, 72, 0.25);
+      background: linear-gradient(180deg, #fff5f6 0%, #ffffff 60%);
+    }
+    .cm-card.overdue::before { background: var(--red); }
+    .cm-card.verified { opacity: 0.85; }
+    .cm-card.verified::before { background: var(--green); }
+
+    .item-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .badge-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .time-tag {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 8px;
+      background: #f1f5f9;
+      color: #475569;
+      white-space: nowrap;
+    }
+
+    .time-tag.urgent { background: var(--red-soft); color: var(--red); }
+    .time-tag.ok { background: var(--green-soft); color: var(--green); }
+
+    .item-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text);
+      margin: 8px 0 4px;
+      line-height: 1.4;
+    }
+
+    .item-desc {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+    }
+
+    .callout {
+      font-size: 12px;
+      padding: 8px 11px;
+      border-radius: 10px;
+      margin: 6px 0;
+      line-height: 1.45;
+    }
+    .callout-purple { background: #f5f3ff; color: #5b21b6; border: 1px solid #ede9fe; }
+    .callout-green { background: #ecfdf5; color: #065f46; border: 1px solid #d1fae5; }
+    .callout-slate { background: #f8fafc; color: #475569; border: 1px solid #e2e8f0; }
+
+    .meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-top: 8px;
+    }
+
+    .meta-bar span {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .item-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 12px;
+      padding-top: 11px;
+      border-top: 1px solid var(--border);
+    }
+
+    /* Inline CAPA Summary Box */
+    .inline-capa-box {
+      margin-top: 10px;
+      background: #faf8ff;
+      border: 1px solid #e9d5ff;
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+
+    .inline-capa-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 0;
+      border-top: 1px dashed #e9d5ff;
+      font-size: 12px;
+    }
+
+    /* Connected PDCA 4-Step Timeline */
+    .pdca-track {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin: 12px 0 8px;
+      position: relative;
+    }
+
+    .pdca-step {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      text-align: center;
+      position: relative;
+    }
+
+    .pdca-dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #f1f5f9;
+      border: 2px solid #cbd5e1;
+      color: #94a3b8;
+      font-size: 11px;
+      font-weight: 800;
+      display: grid;
+      place-items: center;
+      z-index: 1;
+    }
+
+    .pdca-step.done .pdca-dot {
+      background: var(--green);
+      border-color: var(--green);
+      color: #fff;
+    }
+
+    .pdca-step.current .pdca-dot {
+      background: var(--purple);
+      border-color: var(--purple);
+      color: #fff;
+      box-shadow: 0 0 0 4px rgba(124, 58, 237, 0.18);
+    }
+
+    .pdca-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .pdca-step.current .pdca-label { color: var(--purple); font-weight: 700; }
+    .pdca-step.done .pdca-label { color: var(--green); }
+
+    /* ===== Todo Card ===== */
+    .todo-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 13px 15px;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      box-shadow: var(--shadow-sm);
+      transition: all 0.15s;
+    }
+
+    .todo-card:hover { box-shadow: var(--shadow-md); }
+    .todo-card.done { opacity: 0.62; background: #f8fafc; }
+
+    .todo-check {
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      border: 2px solid #cbd5e1;
+      background: #fff;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      margin-top: 2px;
+      transition: all 0.15s;
+      color: #fff;
+    }
+
+    .todo-check:hover { border-color: var(--green); }
+    .todo-check.checked {
+      background: var(--green);
+      border-color: var(--green);
+      box-shadow: 0 2px 6px rgba(5, 150, 105, 0.25);
+    }
+
+    .todo-body { flex: 1; min-width: 0; }
+    .todo-card.done .item-title { text-decoration: line-through; color: var(--text-muted); }
+
+    /* ===== Charts ===== */
+    .bar-row { margin-bottom: 12px; }
+    .bar-row:last-child { margin-bottom: 0; }
+    .bar-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12.5px;
+      font-weight: 600;
+      margin-bottom: 5px;
+      gap: 8px;
+    }
+    .bar-track {
+      height: 9px;
+      background: #eef2f6;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    .sync-card {
+      background: linear-gradient(135deg, #f0fdfa 0%, #ffffff 100%);
+      border: 1px solid #99f6e4;
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 36px 20px;
+      color: var(--text-muted);
+      background: var(--surface);
+      border-radius: var(--radius);
+      border: 1px dashed #cbd5e1;
+      font-size: 13.5px;
+    }
+
+    /* ===== Floating Frosted Bottom Dock ===== */
+    .dock-wrap {
+      position: fixed;
+      bottom: 12px;
+      left: 0;
+      right: 0;
+      padding: 0 12px;
+      z-index: 60;
+      pointer-events: none;
+    }
+
+    .bottom-nav {
+      max-width: 560px;
+      margin: 0 auto;
+      background: rgba(255, 255, 255, 0.9);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(15, 23, 42, 0.1);
+      border-radius: 20px;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      padding: 6px;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+      pointer-events: auto;
+    }
+
+    .nav-btn {
+      border: none;
+      background: transparent;
+      padding: 7px 2px;
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      color: #64748b;
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: pointer;
+      position: relative;
+      transition: all 0.16s ease;
+    }
+
+    .nav-btn svg {
+      width: 20px;
+      height: 20px;
+      stroke-width: 2;
+    }
+
+    .nav-btn.active {
+      color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .nav-dot {
+      position: absolute;
+      top: 4px;
+      right: calc(50% - 21px);
+      background: var(--red);
+      color: #fff;
+      font-size: 9px;
+      font-weight: 800;
+      padding: 1px 5px;
+      border-radius: 999px;
+      min-width: 16px;
+      text-align: center;
+      box-shadow: 0 2px 4px rgba(225, 29, 72, 0.35);
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-logo">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>
+          </svg>
+        </div>
+        <div style="min-width:0;">
+          <h1>Andon & Task Center</h1>
+          <div class="brand-sub">
+            <span class="pulse-dot animate" style="color:#10b981;"></span>
+            <span id="modeSubtitle">連線中...</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="user-pill" title="切換檢視成員（正式 LINE 環境自動登入本人）">
+        <div class="user-avatar" id="userAvatar" style="background:#3b82f6;">U</div>
+        <select id="userSelect"></select>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="fileProtocolBanner" class="file-warning" style="display:none;">
+      <span>⚠️ 您目前以本機檔案（<code>file://</code>）開啟，已切換為離線展示資料。若要完整即時連動，請透過 <b>http://localhost:3000/liff.html</b> 開啟！</span>
+    </div>
+    <div id="appRoot">
+      <div class="empty-state">載入產線即時資料中...</div>
+    </div>
+  </main>
+
+  <div class="dock-wrap">
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="my" onclick="switchTab('my')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span>我的待辦</span>
+        <span class="nav-dot" id="badgeMy" style="display:none">0</span>
+      </button>
+      <button class="nav-btn" data-tab="andon" onclick="switchTab('andon')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <span>安燈看板</span>
+        <span class="nav-dot" id="badgeAndon" style="display:none">0</span>
+      </button>
+      <button class="nav-btn" data-tab="capa" onclick="switchTab('capa')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+        <span>改善對策</span>
+        <span class="nav-dot" id="badgeCapa" style="display:none;background:#7c3aed;">0</span>
+      </button>
+      <button class="nav-btn" data-tab="todos" onclick="switchTab('todos')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        <span>全組待辦</span>
+      </button>
+      <button class="nav-btn" data-tab="stats" onclick="switchTab('stats')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        <span>統計匯出</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 通報安燈 Modal -->
+  <div class="modal-backdrop" id="andonModal">
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">通報產線安燈異常</div>
+        <button class="btn btn-ghost btn-xs" onclick="closeModal('andonModal')">✕</button>
+      </div>
+      <form id="andonForm">
+        <div class="form-row">
+          <div class="form-group">
+            <label>產線 / 站別 *</label>
+            <input class="form-control" name="station" placeholder="例：SMT-A線 / SOP1" required />
+          </div>
+          <div class="form-group">
+            <label>異常類別 *</label>
+            <select class="form-control" name="category">
+              <option value="設備異常">設備異常</option>
+              <option value="缺料">缺料</option>
+              <option value="品質異常">品質異常</option>
+              <option value="安全/環境">安全/環境</option>
+              <option value="製程/其他">製程/其他</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>緊急程度</label>
+            <select class="form-control" name="severity">
+              <option value="緊急">緊急（停線）</option>
+              <option value="高" selected>高</option>
+              <option value="一般">一般</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>指派處理人</label>
+            <select class="form-control" name="assigneeId" id="andonAssigneeSelect"></select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>異常簡述 *</label>
+          <input class="form-control" name="title" placeholder="例：SOP1 無法裝配、貼片機吸嘴卡料" required />
+        </div>
+        <div class="form-group">
+          <label>詳細說明（選填）</label>
+          <textarea class="form-control" name="description" rows="2" placeholder="補充現象、機台編號或工單號"></textarea>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('andonModal')">取消</button>
+          <button type="submit" class="btn btn-danger">立即亮燈通報</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 新增改善對策 Modal -->
+  <div class="modal-backdrop" id="cmModal">
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">建立安燈改善對策（PDCA / 8D）</div>
+        <button class="btn btn-ghost btn-xs" onclick="closeModal('cmModal')">✕</button>
+      </div>
+      <form id="cmForm">
+        <div class="form-row">
+          <div class="form-group">
+            <label>關聯安燈單號 *</label>
+            <select class="form-control" name="andonId" id="cmAndonSelect" required></select>
+          </div>
+          <div class="form-group">
+            <label>對策類型 *</label>
+            <select class="form-control" name="type">
+              <option value="暫時對策">暫時對策（應急圍堵）</option>
+              <option value="永久對策" selected>永久對策（根治防再發）</option>
+              <option value="水平展開">水平展開（他線防呆）</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>真因分析（選填，同步記錄於該安燈）</label>
+          <input class="form-control" name="rootCause" id="cmRootCauseInput" placeholder="例：電磁閥 O-Ring 老化漏氣且未納入季保養" />
+        </div>
+        <div class="form-group">
+          <label>具體改善對策內容 *</label>
+          <textarea class="form-control" name="action" rows="2" placeholder="例：更換全線電磁閥 O-Ring 並納入每季 PM 點檢" required></textarea>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>對策負責人 *</label>
+            <select class="form-control" name="ownerId" id="cmOwnerSelect"></select>
+          </div>
+          <div class="form-group">
+            <label>預計完成日 *</label>
+            <input class="form-control" type="date" name="dueDate" id="cmDueDate" required />
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('cmModal')">取消</button>
+          <button type="submit" class="btn btn-purple">建立追蹤對策</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 效果確認與驗證結案 Modal -->
+  <div class="modal-backdrop" id="verifyModal">
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">效果確認 / 驗證結案</div>
+        <button class="btn btn-ghost btn-xs" onclick="closeModal('verifyModal')">✕</button>
+      </div>
+      <form id="verifyForm">
+        <input type="hidden" name="id" id="verifyCmId" />
+        <p id="verifyCmTitle" style="font-size:13px;font-weight:700;margin-bottom:12px;color:#334155;"></p>
+        <div class="form-group">
+          <label>更新追蹤狀態</label>
+          <select class="form-control" name="status" id="verifyStatusSelect">
+            <option value="verifying">進入效果確認中（觀察追蹤）</option>
+            <option value="verified" selected>確認有效・正式驗證結案</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>效果確認紀錄 / 驗證數據 *</label>
+          <textarea class="form-control" name="effectivenessNote" id="verifyNoteInput" rows="3" placeholder="例：連續追蹤 3 班共 2,000 片，良率穩定 99.9%，未再發。" required></textarea>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('verifyModal')">取消</button>
+          <button type="submit" class="btn btn-green">儲存驗證結果</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 新增待辦 Modal -->
+  <div class="modal-backdrop" id="todoModal">
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">新增待辦 / 非安燈交辦</div>
+        <button class="btn btn-ghost btn-xs" onclick="closeModal('todoModal')">✕</button>
+      </div>
+      <form id="todoForm">
+        <div class="form-group">
+          <label>待辦內容 *</label>
+          <input class="form-control" name="title" placeholder="例：確認這批螺絲報價單並回報" required />
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>負責人</label>
+            <select class="form-control" name="assigneeId" id="todoAssigneeSelect"></select>
+          </div>
+          <div class="form-group">
+            <label>優先級</label>
+            <select class="form-control" name="priority">
+              <option value="緊急">緊急</option>
+              <option value="高">高</option>
+              <option value="一般" selected>一般</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>預計完成日</label>
+            <input class="form-control" type="date" name="dueDate" id="todoDueDate" />
+          </div>
+          <div class="form-group">
+            <label>預計回覆時間（選填）</label>
+            <input class="form-control" name="expectedReply" placeholder="例：明天 15:00 或 下班前" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>關聯安燈單號（留空即為非安燈一般交辦）</label>
+          <select class="form-control" name="linkedAndonId" id="todoAndonSelect"></select>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('todoModal')">取消</button>
+          <button type="submit" class="btn btn-primary">建立待辦</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 復歸安燈 Modal -->
+  <div class="modal-backdrop" id="resolveModal">
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">安燈復歸結案</div>
+        <button class="btn btn-ghost btn-xs" onclick="closeModal('resolveModal')">✕</button>
+      </div>
+      <form id="resolveForm">
+        <input type="hidden" name="id" id="resolveAndonId" />
+        <p id="resolveAndonTitle" style="font-size:13px;font-weight:700;margin-bottom:12px;color:#334155;"></p>
+        <div class="form-group">
+          <label>真因分析（選填）</label>
+          <input class="form-control" name="rootCause" id="resolveRootCause" placeholder="例：感測器積塵造成誤觸發" />
+        </div>
+        <div class="form-group">
+          <label>現場復歸處理說明 *</label>
+          <textarea class="form-control" name="resolutionNote" rows="3" placeholder="例：已更換吸嘴並校正真空壓力，試跑 20 片正常。" required></textarea>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('resolveModal')">取消</button>
+          <button type="submit" class="btn btn-green">確認復歸結案</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 自動偵測關鍵字設定 Modal -->
+  <div class="modal-backdrop" id="rulesModal">
+    <div class="modal" style="max-width:540px;">
+      <div class="modal-header">
+        <div class="modal-title">自動偵測安燈關鍵字設定</div>
+        <button class="btn btn-ghost btn-xs" onclick="closeModal('rulesModal')">✕</button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;background:#f8fafc;padding:12px 14px;border-radius:12px;border:1px solid #e2e8f0;margin-bottom:14px;">
+        <div>
+          <div style="font-size:13px;font-weight:700;">群組自然語句自動開安燈</div>
+          <div style="font-size:11.5px;color:#64748b;">命中任一異常詞或求助詞即自動建單（誤判可回「非安燈」不統計）</div>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:12px;cursor:pointer;">
+          <input type="checkbox" id="rulesEnabledToggle" onchange="toggleRulesEnabled(this.checked)" />
+          啟用
+        </label>
+      </div>
+      <div class="form-group">
+        <label>新增觸發關鍵字</label>
+        <div style="display:flex;gap:6px;">
+          <select id="newKwBucket" class="form-control" style="width:128px;flex-shrink:0;">
+            <option value="issueKeywords">異常名詞</option>
+            <option value="helpKeywords">求助語氣詞</option>
+          </select>
+          <input id="newKwInput" class="form-control" placeholder="例：漏水、條碼刷不過、請支援" />
+          <button type="button" class="btn btn-primary btn-sm" onclick="addKeywordUi()">新增</button>
+        </div>
+      </div>
+      <div style="margin-bottom:12px;">
+        <div style="font-size:12px;font-weight:700;margin-bottom:6px;color:#0f172a;">異常關鍵字（點擊移除）</div>
+        <div id="issueKwList" style="display:flex;flex-wrap:wrap;gap:6px;max-height:145px;overflow-y:auto;"></div>
+      </div>
+      <div>
+        <div style="font-size:12px;font-weight:700;margin-bottom:6px;color:#0f172a;">求助語氣詞（點擊移除）</div>
+        <div id="helpKwList" style="display:flex;flex-wrap:wrap;gap:6px;max-height:110px;overflow-y:auto;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const isFileProtocol = location.protocol === 'file:';
+    const API_BASE = isFileProtocol ? 'http://localhost:3000' : '';
+    const params = new URLSearchParams(location.search);
+
+    const state = {
+      groupId: params.get('groupId') || 'DEMO-GROUP-01',
+      userId: params.get('userId') || '',
+      tab: params.get('tab') || 'my',
+      andonStatusFilter: 'active',
+      andonCatFilter: 'all',
+      capaStatusFilter: 'active',
+      capaTypeFilter: 'all',
+      capaAndonFilter: 'all',
+      todoMemberFilter: 'all',
+      todoStatusFilter: 'active',
+      data: null,
+      inLineLiff: false
+    };
+
+    const OFFLINE_DEMO = {
+      members: [
+        { userId: 'U_LIN_001', displayName: '林志明', role: '產線領班', avatarColor: '#0ea5e9' },
+        { userId: 'U_WANG_002', displayName: '王大明', role: '設備工程師', avatarColor: '#e11d48' },
+        { userId: 'U_CHEN_003', displayName: '陳小美', role: '物料專員', avatarColor: '#d97706' }
+      ],
+      currentUser: { userId: 'U_WANG_002', displayName: '王大明', role: '設備工程師', avatarColor: '#e11d48' },
+      personal: {
+        remainingTodos: [
+          { id: 'TD-001', title: '更換 SMT-A線 3 號吸嘴並做真空值點檢', assigneeId: 'U_WANG_002', assigneeName: '王大明', creatorName: '林志明', priority: '緊急', dueDate: '2026-12-08', expectedReply: '2026-12-08 17:30', status: 'in_progress', linkedAndonId: 'AD-001' }
+        ],
+        doneCount: 2,
+        totalTodoCount: 3,
+        activeAndons: [
+          { id: 'AD-001', station: 'SMT-A線', category: '設備異常', severity: '緊急', title: '貼片機 3 號吸嘴真空壓力不足停線', description: '連續拋料 8 次觸發停線保護', rootCause: '電磁閥 O-Ring 老化漏氣', reporterName: '林志明', assigneeName: '王大明', status: 'in_progress', downtimeMinutes: 48, countermeasureCount: 2, countermeasureVerifiedCount: 0, countermeasureOverdueCount: 0, countermeasures: [] }
+        ],
+        activeCountermeasures: [
+          { id: 'CM-001', andonId: 'AD-001', station: 'SMT-A線', type: '永久對策', action: '將電磁閥 O-Ring 納入每季 PM 強制更換表', ownerName: '王大明', creatorName: '林志明', dueDate: '2026-12-11', status: 'in_progress', isOverdue: false }
+        ]
+      },
+      andons: [
+        { id: 'AD-001', station: 'SMT-A線', category: '設備異常', severity: '緊急', title: '貼片機 3 號吸嘴真空壓力不足停線', description: '連續拋料 8 次觸發停線保護', rootCause: '電磁閥 O-Ring 老化漏氣', reporterName: '林志明', assigneeName: '王大明', status: 'in_progress', downtimeMinutes: 48, countermeasureCount: 1, countermeasureVerifiedCount: 0, countermeasureOverdueCount: 0, countermeasures: [] }
+      ],
+      dismissedAndons: [],
+      countermeasures: [
+        { id: 'CM-001', andonId: 'AD-001', station: 'SMT-A線', type: '永久對策', action: '將電磁閥 O-Ring 納入每季 PM 強制更換表', ownerName: '王大明', creatorName: '林志明', dueDate: '2026-12-11', status: 'in_progress', isOverdue: false }
+      ],
+      todos: [
+        { id: 'TD-001', title: '更換 SMT-A線 3 號吸嘴並做真空值點檢', assigneeId: 'U_WANG_002', assigneeName: '王大明', creatorName: '林志明', priority: '緊急', dueDate: '2026-12-08', expectedReply: '2026-12-08 17:30', status: 'in_progress', linkedAndonId: 'AD-001' }
+      ],
+      stats: {
+        andon: { total: 5, open: 2, inProgress: 1, active: 3, resolved: 2, dismissed: 0, avgResolutionMinutes: 33 },
+        countermeasure: { total: 5, planned: 1, inProgress: 2, verifying: 1, verified: 1, active: 4, overdue: 1, closureRate: 20 },
+        todo: { total: 6, pending: 4, inProgress: 1, remaining: 5, done: 1, completionRate: 17 },
+        byCategory: [{ category: '設備異常', color: '#e11d48', total: 2, open: 0, inProgress: 1, resolved: 1 }],
+        byStation: [{ station: 'SMT-A線', total: 1, active: 1 }],
+        byMember: [{ displayName: '王大明', role: '設備工程師', avatarColor: '#e11d48', remainingTodos: 2, doneTodos: 0, activeAndons: 1, activeCountermeasures: 2 }],
+        sync: { mode: 'local_only', lastSyncMessage: '離線預覽模式' }
+      },
+      categories: [
+        { key: '設備異常', color: '#e11d48' },
+        { key: '缺料', color: '#f97316' },
+        { key: '品質異常', color: '#7c3aed' },
+        { key: '安全/環境', color: '#d97706' },
+        { key: '製程/其他', color: '#2563eb' }
+      ],
+      detectionRules: { enabled: true, issueKeywords: ['異常', 'SOP1', '無法裝配', '掉漆'], helpKeywords: ['請協助處理'] },
+      config: { liffId: '', lineConfigured: false, sheetsMode: 'local_only' }
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(`${API_BASE}${path}`, {
+        headers: { 'Content-Type': 'application/json' },
+        ...options
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || '請求失敗');
+      return json;
+    }
+
+    async function initLiffIfAvailable() {
+      if (isFileProtocol) return;
+      try {
+        const cfg = await api('/api/config');
+        if (cfg.liffId && window.liff) {
+          await liff.init({ liffId: cfg.liffId });
+          if (liff.isLoggedIn()) {
+            const profile = await liff.getProfile();
+            state.inLineLiff = true;
+            state.userId = profile.userId;
+            await api('/api/members', {
+              method: 'POST',
+              body: JSON.stringify({
+                userId: profile.userId,
+                displayName: profile.displayName,
+                groupId: state.groupId
+              })
+            });
+          } else if (liff.isInClient()) {
+            liff.login();
+          }
+        }
+      } catch (err) {
+        console.warn('LIFF 降級為網頁預覽模式:', err.message);
+      }
+    }
+
+    async function refresh() {
+      try {
+        const qs = new URLSearchParams({ groupId: state.groupId, userId: state.userId });
+        state.data = await api(`/api/bootstrap?${qs}`);
+        document.getElementById('fileProtocolBanner').style.display = 'none';
+      } catch {
+        state.data = OFFLINE_DEMO;
+        if (isFileProtocol) {
+          document.getElementById('fileProtocolBanner').style.display = 'flex';
+        }
+      }
+      if (!state.userId && state.data.currentUser) state.userId = state.data.currentUser.userId;
+      renderHeader();
+      renderNavBadges();
+      renderActiveTab();
+      populateModalSelects();
+    }
+
+    function renderHeader() {
+      const { members, currentUser, config } = state.data;
+      const sel = document.getElementById('userSelect');
+      sel.innerHTML = members
+        .map((m) => `<option value="${esc(m.userId)}" ${m.userId === currentUser?.userId ? 'selected' : ''}>${esc(m.displayName)} · ${esc(m.role)}</option>`)
+        .join('');
+
+      const av = document.getElementById('userAvatar');
+      av.textContent = (currentUser?.displayName || 'U').slice(0, 1);
+      av.style.background = currentUser?.avatarColor || '#3b82f6';
+
+      const sub = document.getElementById('modeSubtitle');
+      if (state.inLineLiff) {
+        sub.textContent = `LINE LIFF 已登入 · ${currentUser?.displayName || ''}`;
+      } else {
+        const sheetText = config.sheetsMode === 'local_only' ? '即時本機連線' : `Google 試算表同步中`;
+        sub.textContent = sheetText;
+      }
+    }
+
+    function renderNavBadges() {
+      const p = state.data.personal;
+      const myCount = (p?.remainingTodos?.length || 0) + (p?.activeAndons?.length || 0) + (p?.activeCountermeasures?.length || 0);
+      const andonCount = state.data.stats?.andon?.active || 0;
+      const capaCount = state.data.stats?.countermeasure?.active || 0;
+
+      const setBadge = (id, count) => {
+        const el = document.getElementById(id);
+        el.textContent = count;
+        el.style.display = count > 0 ? 'inline-block' : 'none';
+      };
+      setBadge('badgeMy', myCount);
+      setBadge('badgeAndon', andonCount);
+      setBadge('badgeCapa', capaCount);
+
+      document.querySelectorAll('.nav-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tab === state.tab);
+      });
+    }
+
+    function switchTab(tab) {
+      state.tab = tab;
+      renderNavBadges();
+      renderActiveTab();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function statusBadge(status) {
+      if (status === 'open') return '<span class="badge badge-red"><span class="pulse-dot animate"></span>亮燈中</span>';
+      if (status === 'in_progress') return '<span class="badge badge-amber"><span class="pulse-dot"></span>處理中</span>';
+      if (status === 'dismissed') return '<span class="badge badge-slate">非安燈(已排除)</span>';
+      return '<span class="badge badge-green">已復歸</span>';
+    }
+
+    function cmStatusBadge(status, isOverdue) {
+      if (isOverdue) return '<span class="badge badge-red"><span class="pulse-dot animate"></span>已逾期</span>';
+      if (status === 'planned') return '<span class="badge badge-slate">已擬定</span>';
+      if (status === 'in_progress') return '<span class="badge badge-blue">執行中</span>';
+      if (status === 'verifying') return '<span class="badge badge-purple">效果確認中</span>';
+      return '<span class="badge badge-green">已驗證結案</span>';
+    }
+
+    function priorityBadge(p) {
+      if (p === '緊急') return '<span class="badge badge-red">緊急</span>';
+      if (p === '高') return '<span class="badge badge-amber">高優先</span>';
+      return '<span class="badge badge-slate">一般</span>';
+    }
+
+    function renderActiveTab() {
+      const root = document.getElementById('appRoot');
+      if (state.tab === 'my') root.innerHTML = renderMyTab();
+      else if (state.tab === 'andon') root.innerHTML = renderAndonTab();
+      else if (state.tab === 'capa') root.innerHTML = renderCapaTab();
+      else if (state.tab === 'todos') root.innerHTML = renderTodosTab();
+      else root.innerHTML = renderStatsTab();
+    }
+
+    function renderMyTab() {
+      const { personal, currentUser } = state.data;
+      const done = personal.doneCount;
+      const total = personal.totalTodoCount;
+      const pct = total ? Math.round((done / total) * 100) : 100;
+      const circumference = 2 * Math.PI * 30;
+      const dashOffset = circumference * (1 - pct / 100);
+      const myCms = personal.activeCountermeasures || [];
+      const myDoneList = state.data.todos.filter(
+        (t) => t.status === 'done' && (t.assigneeId === currentUser.userId || t.assigneeName === currentUser.displayName)
+      );
+
+      return `
+        <section class="hero-card">
+          <div class="hero-top">
+            <div>
+              <div class="hero-greeting">${esc(currentUser.role || '產線成員')} · 個人工作台</div>
+              <div class="hero-name">你好，${esc(currentUser.displayName)}</div>
+              <div class="hero-metrics">
+                <div class="hero-stat-pill"><span>剩餘待辦</span><b>${personal.remainingTodos.length}</b></div>
+                <div class="hero-stat-pill"><span>追蹤對策</span><b>${myCms.length}</b></div>
+                <div class="hero-stat-pill"><span>負責安燈</span><b>${personal.activeAndons.length}</b></div>
+              </div>
+            </div>
+            <div class="ring-wrap">
+              <svg viewBox="0 0 74 74">
+                <circle cx="37" cy="37" r="30" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="6" />
+                <circle cx="37" cy="37" r="30" fill="none" stroke="#34d399" stroke-width="6" stroke-linecap="round"
+                  stroke-dasharray="${circumference.toFixed(1)}" stroke-dashoffset="${dashOffset.toFixed(1)}" />
+              </svg>
+              <div class="ring-label">${pct}%<span>完成率</span></div>
+            </div>
+          </div>
+          <div class="hero-actions">
+            <button class="btn btn-danger btn-sm" onclick="openAndonModal()">＋ 通報安燈</button>
+            <button class="btn hero-btn btn-sm" onclick="openCmModal('')">＋ 新增改善對策</button>
+            <button class="btn hero-btn btn-sm" onclick="openTodoModal(true)">＋ 新增待辦</button>
+          </div>
+        </section>
+
+        ${
+          personal.activeAndons.length
+            ? `
+          <div class="section-head">
+            <div class="section-title">負責中的安燈異常 <span class="count-pill" style="background:#ffe4e6;color:#be123c;">${personal.activeAndons.length}</span></div>
+          </div>
+          <div class="item-list">${personal.activeAndons.map((a) => renderAndonCardHtml(a)).join('')}</div>
+        `
+            : ''
+        }
+
+        ${
+          myCms.length
+            ? `
+          <div class="section-head">
+            <div class="section-title">負責追蹤的改善對策 <span class="count-pill" style="background:#ede9fe;color:#6d28d9;">${myCms.length}</span></div>
+          </div>
+          <div class="item-list">${myCms.map((c) => renderCmCardHtml(c)).join('')}</div>
+        `
+            : ''
+        }
+
+        <div class="section-head">
+          <div class="section-title">尚未完成的待辦事項 <span class="count-pill" style="background:#dbeafe;color:#1d4ed8;">${personal.remainingTodos.length}</span></div>
+        </div>
+        ${
+          personal.remainingTodos.length
+            ? `<div class="item-list">${personal.remainingTodos.map((t) => renderTodoCardHtml(t)).join('')}</div>`
+            : `<div class="empty-state">目前沒有尚未完成的待辦事項，工作進度很棒！</div>`
+        }
+
+        ${
+          myDoneList.length
+            ? `
+          <details style="margin-top:18px;">
+            <summary style="cursor:pointer;font-size:13px;font-weight:700;color:var(--text-muted);margin-bottom:10px;user-select:none;">
+              檢視已完成項目（${myDoneList.length}）
+            </summary>
+            <div class="item-list">${myDoneList.map((t) => renderTodoCardHtml(t)).join('')}</div>
+          </details>
+        `
+            : ''
+        }
+      `;
+    }
+
+    function renderAndonCardHtml(a) {
+      const cms = a.countermeasures || [];
+      const timeCls = a.status === 'resolved' ? 'ok' : a.status === 'dismissed' ? '' : 'urgent';
+      return `
+        <article class="andon-card ${a.status}">
+          <div class="item-top">
+            <div class="badge-group">
+              <span class="badge badge-slate">${esc(a.id)}</span>
+              ${statusBadge(a.status)}
+              <span class="badge badge-blue">${esc(a.station)}</span>
+              <span class="badge badge-slate">${esc(a.category)}</span>
+              ${priorityBadge(a.severity)}
+              ${a.autoDetected ? '<span class="badge badge-purple">自動偵測</span>' : ''}
+            </div>
+            <span class="time-tag ${timeCls}">
+              ${a.status === 'dismissed' ? '不計入統計' : `${a.downtimeMinutes} 分鐘`}
+            </span>
+          </div>
+
+          <div class="item-title">${esc(a.title)}</div>
+          ${a.autoDetected && a.matchedKeywords?.length ? `<div class="callout callout-slate" style="font-size:11.5px;">偵測命中關鍵字：<b>${esc(a.matchedKeywords.join('、'))}</b></div>` : ''}
+          ${a.status === 'dismissed' && a.dismissedBy ? `<div class="callout callout-slate">已由 <b>${esc(a.dismissedBy)}</b> 標記為非安燈（不納入任何統計報表）</div>` : ''}
+          ${a.description ? `<div class="item-desc">${esc(a.description)}</div>` : ''}
+          ${a.rootCause ? `<div class="callout callout-purple"><b>真因分析：</b>${esc(a.rootCause)}</div>` : ''}
+          ${a.resolutionNote ? `<div class="callout callout-green"><b>復歸對策：</b>${esc(a.resolutionNote)}</div>` : ''}
+
+          ${
+            a.status !== 'dismissed'
+              ? `
+            <div class="inline-capa-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:${cms.length ? '6px' : '0'};">
+                <span style="font-size:12px;font-weight:700;color:#5b21b6;">
+                  改善對策進度：${a.countermeasureVerifiedCount}/${a.countermeasureCount} 已驗證
+                  ${a.countermeasureOverdueCount ? `<span style="color:#e11d48;margin-left:4px;">(${a.countermeasureOverdueCount} 筆逾期)</span>` : ''}
+                </span>
+                <button class="btn btn-soft-purple btn-xs" onclick="openCmModal('${a.id}')">＋ 新增對策</button>
+              </div>
+              ${
+                cms.length
+                  ? cms
+                      .map(
+                        (c) => `
+                    <div class="inline-capa-row">
+                      <span style="color:#1e293b;min-width:0;"><b>${esc(c.id)}</b> · [${esc(c.type)}] ${esc(c.action)} <span style="color:#64748b;">(${esc(c.ownerName)} · ${esc(c.dueDate)})</span></span>
+                      ${cmStatusBadge(c.status, c.isOverdue)}
+                    </div>
+                  `
+                      )
+                      .join('')
+                  : `<div style="font-size:11.5px;color:#64748b;margin-top:3px;">尚未建立改善對策，可點擊右側按鈕新增暫時/永久對策。</div>`
+              }
+            </div>
+          `
+              : ''
+          }
+
+          <div class="meta-bar">
+            <span>負責：<b>${esc(a.assigneeName || '待認領')}</b></span>
+            <span>通報：${esc(a.reporterName)}</span>
+          </div>
+
+          <div class="item-actions">
+            ${
+              a.status === 'dismissed'
+                ? `<button class="btn btn-primary btn-sm" onclick="restoreAndon('${a.id}')">誤按還原為安燈</button>`
+                : `
+                  ${a.status === 'open' ? `<button class="btn btn-amber btn-sm" onclick="ackAndon('${a.id}')">我來處理</button>` : ''}
+                  ${
+                    a.status !== 'resolved'
+                      ? `<button class="btn btn-green btn-sm" onclick="openResolveModal('${a.id}', '${esc(a.title)}', '${esc(a.rootCause || '')}')">標記復歸</button>
+                         <button class="btn btn-ghost btn-sm" onclick="andonToTodo('${a.id}')">轉為待辦</button>`
+                      : `<button class="btn btn-ghost btn-sm" onclick="reopenAndon('${a.id}')">重新亮燈</button>`
+                  }
+                  <button class="btn btn-ghost btn-sm" onclick="jumpToAndonCapa('${a.id}')">展開對策</button>
+                  <button class="btn btn-soft-danger btn-sm" style="margin-left:auto;" onclick="dismissAndon('${a.id}')">非安燈</button>
+                `
+            }
+          </div>
+        </article>
+      `;
+    }
+
+    function renderCmCardHtml(c) {
+      const stages = ['planned', 'in_progress', 'verifying', 'verified'];
+      const stageLabels = ['已擬定', '執行中', '效果確認', '驗證結案'];
+      const curIdx = stages.indexOf(c.status);
+
+      return `
+        <article class="cm-card ${c.isOverdue ? 'overdue' : ''} ${c.status === 'verified' ? 'verified' : ''}">
+          <div class="item-top">
+            <div class="badge-group">
+              <span class="badge badge-slate">${esc(c.id)}</span>
+              <span class="badge badge-red">${esc(c.andonId)}${c.station ? ` · ${esc(c.station)}` : ''}</span>
+              <span class="badge badge-purple">${esc(c.type)}</span>
+              ${cmStatusBadge(c.status, c.isOverdue)}
+            </div>
+            <span class="time-tag ${c.isOverdue ? 'urgent' : ''}">期限 ${esc(c.dueDate || '-')}</span>
+          </div>
+
+          <div class="item-title">${esc(c.action)}</div>
+          ${c.andonTitle ? `<div class="item-desc">關聯異常：${esc(c.andonTitle)}</div>` : ''}
+          ${c.rootCause ? `<div class="callout callout-purple"><b>真因：</b>${esc(c.rootCause)}</div>` : ''}
+          ${c.effectivenessNote ? `<div class="callout callout-green"><b>效果確認紀錄：</b>${esc(c.effectivenessNote)}</div>` : ''}
+
+          <div class="pdca-track">
+            ${stageLabels
+              .map((lb, idx) => {
+                const isDone = idx < curIdx || c.status === 'verified';
+                const isCur = idx === curIdx && c.status !== 'verified';
+                return `
+                  <div class="pdca-step ${isDone ? 'done' : isCur ? 'current' : ''}">
+                    <div class="pdca-dot">${isDone ? '✓' : idx + 1}</div>
+                    <div class="pdca-label">${lb}</div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+
+          <div class="meta-bar">
+            <span>對策負責：<b>${esc(c.ownerName)}</b></span>
+            <span>建立者：${esc(c.creatorName)}</span>
+          </div>
+
+          <div class="item-actions">
+            ${c.status === 'planned' ? `<button class="btn btn-primary btn-sm" onclick="updateCmStatus('${c.id}', 'in_progress')">開始執行</button>` : ''}
+            ${
+              c.status === 'planned' || c.status === 'in_progress'
+                ? `<button class="btn btn-soft-purple btn-sm" onclick="openVerifyModal('${c.id}', '${esc(c.action)}', 'verifying', '${esc(c.effectivenessNote || '')}')">進入效果確認</button>`
+                : ''
+            }
+            ${
+              c.status !== 'verified'
+                ? `<button class="btn btn-green btn-sm" onclick="openVerifyModal('${c.id}', '${esc(c.action)}', 'verified', '${esc(c.effectivenessNote || '')}')">填寫驗證結案</button>`
+                : `<button class="btn btn-ghost btn-sm" onclick="updateCmStatus('${c.id}', 'verifying')">重開追蹤</button>`
+            }
+            <button class="btn btn-ghost btn-sm" style="margin-left:auto;color:var(--red);" onclick="deleteCm('${c.id}')">刪除</button>
+          </div>
+        </article>
+      `;
+    }
+
+    function renderTodoCardHtml(t) {
+      const isDone = t.status === 'done';
+      return `
+        <article class="todo-card ${isDone ? 'done' : ''}">
+          <button class="todo-check ${isDone ? 'checked' : ''}" onclick="toggleTodo('${t.id}', '${isDone ? 'pending' : 'done'}')" title="${isDone ? '改為未完成' : '標記完成'}">
+            ${isDone ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
+          </button>
+          <div class="todo-body">
+            <div class="badge-group">
+              <span class="badge badge-slate">${esc(t.id)}</span>
+              ${priorityBadge(t.priority)}
+              ${t.status === 'in_progress' ? '<span class="badge badge-blue">進行中</span>' : ''}
+              ${t.autoDetected ? '<span class="badge badge-purple">非安燈交辦</span>' : ''}
+              ${t.isOverdue ? '<span class="badge badge-red">已逾期</span>' : ''}
+              ${t.linkedAndonId ? `<span class="badge badge-red">關聯 ${esc(t.linkedAndonId)}</span>` : ''}
+            </div>
+            <div class="item-title">${esc(t.title)}</div>
+            ${t.replyNote ? `<div class="callout callout-green"><b>回覆紀錄：</b>${esc(t.replyNote)}</div>` : ''}
+            <div class="meta-bar">
+              <span>負責：<b>${esc(t.assigneeName)}</b></span>
+              <span style="${t.isOverdue ? 'color:var(--red);font-weight:700;' : ''}">預計回覆：${esc(t.expectedReply || t.dueDate || '-')}</span>
+              <span>交辦：${esc(t.creatorName)}</span>
+            </div>
+            ${
+              !isDone
+                ? `
+              <div class="item-actions" style="margin-top:9px;padding-top:8px;">
+                ${t.status === 'pending' ? `<button class="btn btn-ghost btn-xs" onclick="toggleTodo('${t.id}', 'in_progress')">開始進行</button>` : ''}
+                <button class="btn btn-green btn-xs" onclick="toggleTodo('${t.id}', 'done')">標記完成</button>
+                <button class="btn btn-ghost btn-xs" style="margin-left:auto;color:var(--red);" onclick="deleteTodo('${t.id}')">刪除</button>
+              </div>
+            `
+                : ''
+            }
+          </div>
+        </article>
+      `;
+    }
+
+    function renderAndonTab() {
+      const { andons, dismissedAndons = [], stats, categories } = state.data;
+      const sourceList = state.andonStatusFilter === 'dismissed' ? dismissedAndons : andons;
+      const filtered = sourceList.filter((a) => {
+        if (state.andonStatusFilter === 'active' && a.status === 'resolved') return false;
+        if (['open', 'in_progress', 'resolved'].includes(state.andonStatusFilter) && a.status !== state.andonStatusFilter) return false;
+        if (state.andonCatFilter !== 'all' && a.category !== state.andonCatFilter) return false;
+        return true;
+      });
+
+      return `
+        <div class="kpi-grid">
+          <div class="kpi-card"><div class="kpi-label">亮燈中</div><div class="kpi-val" style="color:var(--red)">${stats.andon.open}</div><div class="kpi-sub">待現場認領</div></div>
+          <div class="kpi-card"><div class="kpi-label">處理中</div><div class="kpi-val" style="color:var(--amber)">${stats.andon.inProgress}</div><div class="kpi-sub">工程師排除中</div></div>
+          <div class="kpi-card"><div class="kpi-label">已復歸</div><div class="kpi-val" style="color:var(--green)">${stats.andon.resolved}</div><div class="kpi-sub">正常恢復生產</div></div>
+          <div class="kpi-card"><div class="kpi-label">平均耗時</div><div class="kpi-val" style="color:var(--primary)">${stats.andon.avgResolutionMinutes}<span style="font-size:13px;font-weight:600;margin-left:2px;">分</span></div><div class="kpi-sub">MTTR 指標</div></div>
+        </div>
+
+        <div class="section-head">
+          <div class="section-title">產線安燈即時清單</div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-ghost btn-sm" onclick="openRulesModal()">自動偵測規則</button>
+            <button class="btn btn-danger btn-sm" onclick="openAndonModal()">＋ 通報安燈</button>
+          </div>
+        </div>
+
+        <div class="filter-scroll">
+          ${[
+            ['active', `未結案 (${stats.andon.active})`],
+            ['open', `亮燈中 (${stats.andon.open})`],
+            ['in_progress', `處理中 (${stats.andon.inProgress})`],
+            ['resolved', `已復歸 (${stats.andon.resolved})`],
+            ['all', `全部有效 (${stats.andon.total})`],
+            ['dismissed', `已排除誤判 (${stats.andon.dismissed || 0})`]
+          ]
+            .map(([k, label]) => `<button class="chip ${state.andonStatusFilter === k ? 'active' : ''}" onclick="setAndonFilter('${k}')">${label}</button>`)
+            .join('')}
+        </div>
+
+        <div class="filter-scroll">
+          <button class="chip ${state.andonCatFilter === 'all' ? 'active' : ''}" onclick="setAndonCat('all')">全部類別</button>
+          ${categories.map((c) => `<button class="chip ${state.andonCatFilter === c.key ? 'active' : ''}" onclick="setAndonCat('${c.key}')">${c.key}</button>`).join('')}
+        </div>
+
+        <div class="item-list">
+          ${filtered.length ? filtered.map((a) => renderAndonCardHtml(a)).join('') : '<div class="empty-state">此篩選條件下目前沒有安燈紀錄</div>'}
+        </div>
+      `;
+    }
+
+    function renderCapaTab() {
+      const { countermeasures = [], stats } = state.data;
+      const cmStat = stats.countermeasure || { active: 0, verifying: 0, overdue: 0, closureRate: 100, total: 0, verified: 0 };
+
+      const filtered = countermeasures.filter((c) => {
+        if (state.capaStatusFilter === 'active' && c.status === 'verified') return false;
+        if (state.capaStatusFilter === 'overdue' && !c.isOverdue) return false;
+        if (['planned', 'in_progress', 'verifying', 'verified'].includes(state.capaStatusFilter) && c.status !== state.capaStatusFilter) return false;
+        if (state.capaTypeFilter !== 'all' && c.type !== state.capaTypeFilter) return false;
+        if (state.capaAndonFilter !== 'all' && c.andonId !== state.capaAndonFilter) return false;
+        return true;
+      });
+
+      return `
+        <div class="kpi-grid">
+          <div class="kpi-card"><div class="kpi-label">追蹤中對策</div><div class="kpi-val" style="color:var(--purple)">${cmStat.active}</div><div class="kpi-sub">尚未驗證結案</div></div>
+          <div class="kpi-card"><div class="kpi-label">效果確認中</div><div class="kpi-val" style="color:var(--primary)">${cmStat.verifying}</div><div class="kpi-sub">觀察驗證階段</div></div>
+          <div class="kpi-card"><div class="kpi-label">已逾期</div><div class="kpi-val" style="color:var(--red)">${cmStat.overdue}</div><div class="kpi-sub">需立即催辦</div></div>
+          <div class="kpi-card"><div class="kpi-label">驗證結案率</div><div class="kpi-val" style="color:var(--green)">${cmStat.closureRate}%</div><div class="kpi-sub">已結案 ${cmStat.verified}/${cmStat.total}</div></div>
+        </div>
+
+        <div class="section-head">
+          <div class="section-title">改善對策追蹤（PDCA / 8D）</div>
+          <button class="btn btn-purple btn-sm" onclick="openCmModal(state.capaAndonFilter === 'all' ? '' : state.capaAndonFilter)">＋ 新增改善對策</button>
+        </div>
+
+        <div class="filter-scroll">
+          ${[
+            ['active', `未結案 (${cmStat.active})`],
+            ['overdue', `逾期 (${cmStat.overdue})`],
+            ['planned', `已擬定 (${cmStat.planned || 0})`],
+            ['in_progress', `執行中 (${cmStat.inProgress || 0})`],
+            ['verifying', `效果確認 (${cmStat.verifying})`],
+            ['verified', `已驗證結案 (${cmStat.verified})`],
+            ['all', `全部 (${cmStat.total})`]
+          ]
+            .map(([k, lb]) => `<button class="chip ${state.capaStatusFilter === k ? 'active' : ''}" onclick="setCapaStatus('${k}')">${lb}</button>`)
+            .join('')}
+        </div>
+
+        <div class="filter-scroll">
+          <button class="chip ${state.capaTypeFilter === 'all' ? 'active' : ''}" onclick="setCapaType('all')">全部類型</button>
+          ${['暫時對策', '永久對策', '水平展開']
+            .map((t) => `<button class="chip ${state.capaTypeFilter === t ? 'active' : ''}" onclick="setCapaType('${t}')">${t}</button>`)
+            .join('')}
+          ${
+            state.capaAndonFilter !== 'all'
+              ? `<button class="chip active" style="background:var(--red);border-color:var(--red);" onclick="setCapaAndon('all')">安燈 ${esc(state.capaAndonFilter)} ✕</button>`
+              : ''
+          }
+        </div>
+
+        <div class="item-list">
+          ${filtered.length ? filtered.map((c) => renderCmCardHtml(c)).join('') : '<div class="empty-state">此篩選條件下沒有改善對策紀錄</div>'}
+        </div>
+      `;
+    }
+
+    function renderTodosTab() {
+      const { todos, stats } = state.data;
+      const filtered = todos.filter((t) => {
+        if (state.todoStatusFilter === 'active' && t.status === 'done') return false;
+        if (state.todoStatusFilter === 'done' && t.status !== 'done') return false;
+        if (state.todoMemberFilter !== 'all' && t.assigneeName !== state.todoMemberFilter) return false;
+        return true;
+      });
+
+      return `
+        <div class="section-head">
+          <div class="section-title">全組待辦與交辦清單 <span class="count-pill">${stats.todo.remaining} 未完成</span></div>
+          <button class="btn btn-primary btn-sm" onclick="openTodoModal(false)">＋ 新增指派</button>
+        </div>
+
+        <div class="filter-scroll">
+          ${[
+            ['active', `未完成 (${stats.todo.remaining})`],
+            ['done', `已完成 (${stats.todo.done})`],
+            ['all', `全部 (${stats.todo.total})`]
+          ]
+            .map(([k, label]) => `<button class="chip ${state.todoStatusFilter === k ? 'active' : ''}" onclick="setTodoStatus('${k}')">${label}</button>`)
+            .join('')}
+        </div>
+
+        <div class="filter-scroll">
+          <button class="chip ${state.todoMemberFilter === 'all' ? 'active' : ''}" onclick="setTodoMember('all')">全部成員</button>
+          ${stats.byMember
+            .map((m) => `<button class="chip ${state.todoMemberFilter === m.displayName ? 'active' : ''}" onclick="setTodoMember('${esc(m.displayName)}')">${esc(m.displayName)} (${m.remainingTodos})</button>`)
+            .join('')}
+        </div>
+
+        <div class="item-list">
+          ${filtered.length ? filtered.map((t) => renderTodoCardHtml(t)).join('') : '<div class="empty-state">此篩選條件下沒有待辦事項</div>'}
+        </div>
+      `;
+    }
+
+    function renderStatsTab() {
+      const { stats } = state.data;
+      const cm = stats.countermeasure || { total: 0, planned: 0, inProgress: 0, verifying: 0, verified: 0, overdue: 0, closureRate: 100 };
+      const maxCat = Math.max(1, ...stats.byCategory.map((c) => c.total));
+      const maxMember = Math.max(1, ...stats.byMember.map((m) => m.remainingTodos + m.activeAndons + (m.activeCountermeasures || 0)));
+      const maxStation = Math.max(1, ...stats.byStation.map((s) => s.total));
+      const maxCm = Math.max(1, cm.total);
+
+      return `
+        <div class="sync-card">
+          <div>
+            <div style="font-size:13px;font-weight:800;color:#0f766e;">Google 試算表同步與報表匯出</div>
+            <div style="font-size:12px;color:#115e59;margin-top:2px;">${esc(stats.sync.lastSyncMessage || '本機儲存模式')}</div>
+            ${stats.sync.lastSyncAt ? `<div style="font-size:11px;color:#0f766e;opacity:0.75;margin-top:2px;">最後同步：${new Date(stats.sync.lastSyncAt).toLocaleString('zh-TW')}</div>` : ''}
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-teal btn-sm" onclick="syncSheets()">立即同步試算表</button>
+            <a class="btn btn-ghost btn-sm" href="${API_BASE}/api/export/andons.csv?groupId=${encodeURIComponent(state.groupId)}">安燈 CSV</a>
+            <a class="btn btn-ghost btn-sm" href="${API_BASE}/api/export/countermeasures.csv?groupId=${encodeURIComponent(state.groupId)}">對策 CSV</a>
+            <a class="btn btn-ghost btn-sm" href="${API_BASE}/api/export/todos.csv?groupId=${encodeURIComponent(state.groupId)}">待辦 CSV</a>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card"><div class="kpi-label">有效安燈總數</div><div class="kpi-val">${stats.andon.total}</div><div class="kpi-sub">未結 ${stats.andon.active} · MTTR ${stats.andon.avgResolutionMinutes} 分</div></div>
+          <div class="kpi-card"><div class="kpi-label">對策驗證結案率</div><div class="kpi-val" style="color:var(--purple)">${cm.closureRate}%</div><div class="kpi-sub">已驗 ${cm.verified}/${cm.total} · 逾期 ${cm.overdue}</div></div>
+          <div class="kpi-card"><div class="kpi-label">全組剩餘待辦</div><div class="kpi-val" style="color:var(--amber)">${stats.todo.remaining}</div><div class="kpi-sub">總計 ${stats.todo.total} 件</div></div>
+          <div class="kpi-card"><div class="kpi-label">待辦完成率</div><div class="kpi-val" style="color:var(--green)">${stats.todo.completionRate}%</div><div class="kpi-sub">已完成 ${stats.todo.done} 件</div></div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px;">
+          <div class="section-title" style="margin-bottom:12px;">改善對策進度分佈</div>
+          ${[
+            ['已擬定', cm.planned, '#64748b'],
+            ['執行中', cm.inProgress, '#2563eb'],
+            ['效果確認中', cm.verifying, '#7c3aed'],
+            ['已驗證結案', cm.verified, '#059669'],
+            ['逾期未結案', cm.overdue, '#e11d48']
+          ]
+            .map(([lb, val, color]) => `
+              <div class="bar-row">
+                <div class="bar-label"><span>${lb}</span><span>${val} 件</span></div>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.round((val / maxCm) * 100)}%;background:${color};"></div></div>
+              </div>
+            `)
+            .join('')}
+        </div>
+
+        <div class="card" style="margin-bottom:14px;">
+          <div class="section-title" style="margin-bottom:12px;">安燈異常類別統計</div>
+          ${stats.byCategory
+            .map((c) => `
+              <div class="bar-row">
+                <div class="bar-label">
+                  <span>${esc(c.category)}</span>
+                  <span style="color:var(--text-secondary);">總 ${c.total} · 未結 ${c.open + c.inProgress} · 已復歸 ${c.resolved}</span>
+                </div>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.round((c.total / maxCat) * 100)}%;background:${c.color};"></div></div>
+              </div>
+            `)
+            .join('')}
+        </div>
+
+        <div class="card" style="margin-bottom:14px;">
+          <div class="section-title" style="margin-bottom:12px;">各成員任務負荷（點擊查看明細）</div>
+          ${stats.byMember
+            .map((m) => {
+              const activeLoad = m.remainingTodos + m.activeAndons + (m.activeCountermeasures || 0);
+              const w = Math.round((activeLoad / maxMember) * 100);
+              return `
+                <div class="bar-row" style="cursor:pointer;" onclick="jumpToMemberTodos('${esc(m.displayName)}')">
+                  <div class="bar-label">
+                    <span>${esc(m.displayName)} <span style="color:var(--text-muted);font-weight:500;">· ${esc(m.role)}</span></span>
+                    <span style="font-size:11.5px;">待辦 <b style="color:var(--primary)">${m.remainingTodos}</b> · 對策 <b style="color:var(--purple)">${m.activeCountermeasures || 0}</b> · 安燈 <b style="color:var(--red)">${m.activeAndons}</b></span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill" style="width:${Math.max(w, activeLoad ? 10 : 0)}%;background:${m.avatarColor};"></div></div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+
+        <div class="card">
+          <div class="section-title" style="margin-bottom:12px;">各產線 / 站別異常次數</div>
+          ${stats.byStation
+            .map((s) => `
+              <div class="bar-row">
+                <div class="bar-label"><span>${esc(s.station)}</span><span>共 ${s.total} 次（未結 ${s.active}）</span></div>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.round((s.total / maxStation) * 100)}%;background:var(--teal);"></div></div>
+              </div>
+            `)
+            .join('')}
+        </div>
+      `;
+    }
+
+    function setAndonFilter(k) { state.andonStatusFilter = k; renderActiveTab(); }
+    function setAndonCat(c) { state.andonCatFilter = c; renderActiveTab(); }
+    function setCapaStatus(k) { state.capaStatusFilter = k; renderActiveTab(); }
+    function setCapaType(t) { state.capaTypeFilter = t; renderActiveTab(); }
+    function setCapaAndon(id) { state.capaAndonFilter = id; renderActiveTab(); }
+    function setTodoStatus(k) { state.todoStatusFilter = k; renderActiveTab(); }
+    function setTodoMember(m) { state.todoMemberFilter = m; renderActiveTab(); }
+
+    function jumpToAndonCapa(andonId) {
+      state.capaAndonFilter = andonId;
+      state.capaStatusFilter = 'all';
+      switchTab('capa');
+    }
+
+    function jumpToMemberTodos(name) {
+      state.todoMemberFilter = name;
+      state.todoStatusFilter = 'active';
+      switchTab('todos');
+    }
+
+    function populateModalSelects() {
+      const { members, andons, currentUser } = state.data;
+      const memberOptions = members
+        .map((m) => `<option value="${esc(m.userId)}">${esc(m.displayName)}（${esc(m.role)}）</option>`)
+        .join('');
+
+      document.getElementById('andonAssigneeSelect').innerHTML = `<option value="">待現場認領</option>${memberOptions}`;
+      document.getElementById('todoAssigneeSelect').innerHTML = memberOptions;
+      document.getElementById('cmOwnerSelect').innerHTML = memberOptions;
+      if (currentUser) {
+        document.getElementById('todoAssigneeSelect').value = currentUser.userId;
+        document.getElementById('cmOwnerSelect').value = currentUser.userId;
+      }
+
+      const andonOpts = andons.map((a) => `<option value="${a.id}">${a.id} · ${esc(a.station)} ${esc(a.title.slice(0, 18))}</option>`).join('');
+      document.getElementById('cmAndonSelect').innerHTML = andonOpts;
+      document.getElementById('todoAndonSelect').innerHTML = `<option value="">不關聯（非安燈一般交辦）</option>${andonOpts}`;
+
+      const today = new Date().toISOString().slice(0, 10);
+      document.getElementById('todoDueDate').value = today;
+      document.getElementById('cmDueDate').value = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+    }
+
+    function openAndonModal() { document.getElementById('andonModal').classList.add('open'); }
+    function openCmModal(andonId) {
+      if (andonId) {
+        document.getElementById('cmAndonSelect').value = andonId;
+        const found = state.data.andons.find((a) => a.id === andonId);
+        document.getElementById('cmRootCauseInput').value = found?.rootCause || '';
+      } else {
+        document.getElementById('cmRootCauseInput').value = '';
+      }
+      document.getElementById('cmModal').classList.add('open');
+    }
+    function openVerifyModal(id, title, defaultStatus, existingNote) {
+      document.getElementById('verifyCmId').value = id;
+      document.getElementById('verifyCmTitle').textContent = `${id} · ${title}`;
+      document.getElementById('verifyStatusSelect').value = defaultStatus || 'verified';
+      document.getElementById('verifyNoteInput').value = existingNote || '';
+      document.getElementById('verifyModal').classList.add('open');
+    }
+    function openTodoModal(assignToSelf) {
+      if (assignToSelf && state.data?.currentUser) {
+        document.getElementById('todoAssigneeSelect').value = state.data.currentUser.userId;
+      }
+      document.getElementById('todoModal').classList.add('open');
+    }
+    function openResolveModal(id, title, rootCause) {
+      document.getElementById('resolveAndonId').value = id;
+      document.getElementById('resolveAndonTitle').textContent = `${id} · ${title}`;
+      document.getElementById('resolveRootCause').value = rootCause || '';
+      document.getElementById('resolveModal').classList.add('open');
+    }
+    function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+    async function ackAndon(id) {
+      const u = state.data.currentUser;
+      await api(`/api/andons/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'in_progress', assigneeId: u.userId, assigneeName: u.displayName })
+      });
+      showToast(`已接手處理 ${id}`);
+      await refresh();
+    }
+
+    async function reopenAndon(id) {
+      await api(`/api/andons/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'open' }) });
+      showToast(`已重新亮燈 ${id}`);
+      await refresh();
+    }
+
+    async function dismissAndon(id) {
+      const u = state.data.currentUser;
+      await api(`/api/andons/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'dismissed', dismissedBy: u.displayName })
+      });
+      showToast(`已將 ${id} 標記為非安燈（不計入統計）`);
+      await refresh();
+    }
+
+    async function restoreAndon(id) {
+      await api(`/api/andons/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'open' }) });
+      showToast(`已還原 ${id} 為有效安燈`);
+      await refresh();
+    }
+
+    function openRulesModal() {
+      renderRulesModal();
+      document.getElementById('rulesModal').classList.add('open');
+    }
+
+    function renderRulesModal() {
+      const rules = state.data?.detectionRules || { enabled: true, issueKeywords: [], helpKeywords: [] };
+      document.getElementById('rulesEnabledToggle').checked = Boolean(rules.enabled);
+      document.getElementById('issueKwList').innerHTML = (rules.issueKeywords || [])
+        .map((kw) => `<span class="badge badge-purple" style="cursor:pointer;" onclick="removeKeywordUi('${esc(kw)}','issueKeywords')">${esc(kw)} ✕</span>`)
+        .join('');
+      document.getElementById('helpKwList').innerHTML = (rules.helpKeywords || [])
+        .map((kw) => `<span class="badge badge-blue" style="cursor:pointer;" onclick="removeKeywordUi('${esc(kw)}','helpKeywords')">${esc(kw)} ✕</span>`)
+        .join('');
+    }
+
+    async function toggleRulesEnabled(enabled) {
+      const res = await api('/api/detection-rules', { method: 'PATCH', body: JSON.stringify({ enabled }) });
+      state.data.detectionRules = res.rules;
+      showToast(enabled ? '已啟用自然語句自動安燈偵測' : '已暫停自動安燈偵測');
+    }
+
+    async function addKeywordUi() {
+      const inp = document.getElementById('newKwInput');
+      const kw = inp.value.trim();
+      const bucket = document.getElementById('newKwBucket').value;
+      if (!kw) return;
+      const res = await api('/api/detection-rules', {
+        method: 'PATCH',
+        body: JSON.stringify({ addKeyword: kw, bucket })
+      });
+      state.data.detectionRules = res.rules;
+      inp.value = '';
+      renderRulesModal();
+      showToast(`已新增關鍵字「${kw}」`);
+    }
+
+    async function removeKeywordUi(kw, bucket) {
+      const res = await api('/api/detection-rules', {
+        method: 'PATCH',
+        body: JSON.stringify({ removeKeyword: kw, bucket })
+      });
+      state.data.detectionRules = res.rules;
+      renderRulesModal();
+      showToast(`已移除關鍵字「${kw}」`);
+    }
+
+    async function updateCmStatus(id, status) {
+      await api(`/api/countermeasures/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      showToast(`已更新改善對策 ${id} 狀態`);
+      await refresh();
+    }
+
+    async function deleteCm(id) {
+      if (!confirm(`確定刪除改善對策 ${id}？`)) return;
+      await api(`/api/countermeasures/${id}`, { method: 'DELETE' });
+      showToast(`已刪除對策 ${id}`);
+      await refresh();
+    }
+
+    async function andonToTodo(id) {
+      const andon = state.data.andons.find((a) => a.id === id);
+      const u = state.data.currentUser;
+      if (!andon) return;
+      await api('/api/todos', {
+        method: 'POST',
+        body: JSON.stringify({
+          groupId: state.groupId,
+          title: `[${andon.station}] 改善 ${andon.title}`,
+          assigneeId: u.userId,
+          assigneeName: u.displayName,
+          creatorId: u.userId,
+          creatorName: u.displayName,
+          priority: andon.severity,
+          linkedAndonId: andon.id
+        })
+      });
+      showToast(`已建立待辦並指派給 ${u.displayName}`);
+      await refresh();
+    }
+
+    async function toggleTodo(id, status) {
+      await api(`/api/todos/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      showToast(status === 'done' ? `已完成 ${id}` : `已更新 ${id} 狀態`);
+      await refresh();
+    }
+
+    async function deleteTodo(id) {
+      if (!confirm(`確定刪除待辦 ${id}？`)) return;
+      await api(`/api/todos/${id}`, { method: 'DELETE' });
+      showToast(`已刪除 ${id}`);
+      await refresh();
+    }
+
+    async function syncSheets() {
+      showToast('正在同步至 Google 試算表...');
+      try {
+        const res = await api('/api/sync/sheets', { method: 'POST' });
+        showToast(res.message || '同步完成');
+      } catch (err) {
+        showToast(`同步失敗：${err.message}`);
+      }
+      await refresh();
+    }
+
+    document.getElementById('userSelect').addEventListener('change', (e) => {
+      state.userId = e.target.value;
+      refresh();
+    });
+
+    document.getElementById('andonForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const u = state.data.currentUser;
+      await api('/api/andons', {
+        method: 'POST',
+        body: JSON.stringify({
+          groupId: state.groupId,
+          station: fd.get('station'),
+          category: fd.get('category'),
+          severity: fd.get('severity'),
+          assigneeId: fd.get('assigneeId'),
+          title: fd.get('title'),
+          description: fd.get('description'),
+          reporterId: u.userId,
+          reporterName: u.displayName,
+          notifyGroup: true
+        })
+      });
+      e.target.reset();
+      closeModal('andonModal');
+      showToast('安燈已通報亮燈');
+      await refresh();
+    });
+
+    document.getElementById('cmForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const u = state.data.currentUser;
+      await api('/api/countermeasures', {
+        method: 'POST',
+        body: JSON.stringify({
+          groupId: state.groupId,
+          andonId: fd.get('andonId'),
+          type: fd.get('type'),
+          rootCause: fd.get('rootCause'),
+          action: fd.get('action'),
+          ownerId: fd.get('ownerId'),
+          dueDate: fd.get('dueDate'),
+          creatorId: u.userId,
+          creatorName: u.displayName
+        })
+      });
+      e.target.reset();
+      closeModal('cmModal');
+      showToast('已建立改善對策並開始追蹤');
+      await refresh();
+    });
+
+    document.getElementById('verifyForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const id = fd.get('id');
+      await api(`/api/countermeasures/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: fd.get('status'),
+          effectivenessNote: fd.get('effectivenessNote')
+        })
+      });
+      e.target.reset();
+      closeModal('verifyModal');
+      showToast(`已更新改善對策 ${id} 驗證紀錄`);
+      await refresh();
+    });
+
+    document.getElementById('todoForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const u = state.data.currentUser;
+      await api('/api/todos', {
+        method: 'POST',
+        body: JSON.stringify({
+          groupId: state.groupId,
+          title: fd.get('title'),
+          assigneeId: fd.get('assigneeId'),
+          priority: fd.get('priority'),
+          dueDate: fd.get('dueDate'),
+          expectedReply: fd.get('expectedReply'),
+          linkedAndonId: fd.get('linkedAndonId'),
+          creatorId: u.userId,
+          creatorName: u.displayName
+        })
+      });
+      e.target.reset();
+      closeModal('todoModal');
+      showToast('已建立待辦事項');
+      await refresh();
+    });
+
+    document.getElementById('resolveForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const id = fd.get('id');
+      await api(`/api/andons/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: 'resolved',
+          rootCause: fd.get('rootCause'),
+          resolutionNote: fd.get('resolutionNote')
+        })
+      });
+      e.target.reset();
+      closeModal('resolveModal');
+      showToast(`${id} 已復歸結案`);
+      await refresh();
+    });
+
+    window.addEventListener('message', (e) => {
+      if (e.data?.type === 'SIM_SYNC') {
+        if (e.data.userId) state.userId = e.data.userId;
+        if (e.data.tab) state.tab = e.data.tab;
+        refresh();
+      }
+    });
+
+    (async () => {
+      await initLiffIfAvailable();
+      await refresh();
+    })();
+  </script>
+</body>
+</html>
