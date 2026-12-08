@@ -1,7 +1,7 @@
 const config = require('./config');
 const { store, DEFAULT_GROUP_ID, normalizeCategory, normalizeCountermeasureType } = require('./store');
 const { detectAndonFromText } = require('./andonDetector');
-const { detectNonAndonTodoFromText, parseExpectedReply } = require('./todoDetector');
+const { detectNonAndonTodosFromText, parseExpectedReply } = require('./todoDetector');
 const { buildDailyDigestForGroup } = require('./scheduler');
 const lineClient = require('./lineClient');
 const flex = require('./flexTemplates');
@@ -770,10 +770,11 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       };
     }
 
-    // ===== 智慧分流：1) 含安燈異常詞 → 開啟安燈；2) 非安燈 @成員 交辦（含預計何時回覆）→ 自動建待辦；3) 純求助詞 → 開啟安燈 =====
+    // ===== 智慧分流：1) 含安燈異常詞 → 開啟安燈；2) 非安燈 @成員 交辦（支援多人與預計回覆）→ 自動建待辦；3) 純求助詞 → 開啟安燈 =====
     const andonDetected = detectAndonFromText(text, store.getDetectionRules());
-    const todoDetected = detectNonAndonTodoFromText(text, {
-      knownMembers: store.listMembers(actor.groupId)
+    const todoDetectedList = detectNonAndonTodosFromText(text, {
+      knownMembers: store.listMembers(actor.groupId),
+      lineMentionees: event.message?.mention?.mentionees || []
     });
 
     if (andonDetected && andonDetected.issueHits.length > 0) {
@@ -797,21 +798,25 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       };
     }
 
-    if (todoDetected) {
-      const created = store.createTodo({
-        groupId: actor.groupId,
-        ...todoDetected,
-        creatorId: actor.userId,
-        creatorName: actor.displayName
-      });
+    if (todoDetectedList && todoDetectedList.length > 0) {
+      const createdList = todoDetectedList.map((item) =>
+        store.createTodo({
+          groupId: actor.groupId,
+          ...item,
+          creatorId: actor.userId,
+          creatorName: actor.displayName
+        })
+      );
+      const summaryLine = createdList.map((c) => `${c.id}（${c.assigneeName}）`).join('、');
+      const first = createdList[0];
       return {
         actor,
         replies: [
           {
             type: 'text',
-            text: `📋 已自動建立非安燈交辦待辦 ${created.id}（負責：${created.assigneeName}${created.expectedReply ? `｜預計回覆：${created.expectedReply}` : ''}）！若非待辦請點「🚫 非待辦」或回覆「非待辦」。`
+            text: `📋 已自動建立 ${createdList.length} 筆非安燈交辦待辦：${summaryLine}${first.expectedReply ? `｜預計回覆：${first.expectedReply}` : ''}！若非待辦請點「🚫 非待辦」或回覆「非待辦」。`
           },
-          flex.buildTodoCard(created, actor.groupId)
+          ...createdList.slice(0, 4).map((c) => flex.buildTodoCard(c, actor.groupId))
         ],
         privatePush: null
       };

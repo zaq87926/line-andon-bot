@@ -579,6 +579,7 @@ class DataStore {
       this.db.members.find((m) => m.userId.toLowerCase() === clean) ||
       this.db.members.find((m) => m.displayName.toLowerCase() === clean) ||
       this.db.members.find((m) => m.displayName.toLowerCase().includes(clean)) ||
+      this.db.members.find((m) => clean.includes(m.displayName.toLowerCase())) ||
       null
     );
   }
@@ -656,7 +657,7 @@ class DataStore {
 
   listAndons({ groupId, status, category, assigneeId, includeDismissed = false } = {}) {
     return this.db.andons
-      .filter((a) => (!groupId || groupId === 'ALL' ? true : a.groupId === groupId))
+      .filter((a) => (!groupId || groupId === 'ALL' ? true : a.groupId === groupId || a.groupId === 'SHARED'))
       .filter((a) => {
         if (status === 'dismissed') return a.status === 'dismissed';
         if (!includeDismissed && a.status === 'dismissed') return false;
@@ -805,7 +806,7 @@ class DataStore {
   listCountermeasures({ groupId, andonId, status, type, ownerId, ownerName, overdueOnly } = {}) {
     const rank = { in_progress: 0, planned: 1, verifying: 2, verified: 3 };
     return (this.db.countermeasures || [])
-      .filter((c) => (!groupId || groupId === 'ALL' ? true : c.groupId === groupId))
+      .filter((c) => (!groupId || groupId === 'ALL' ? true : c.groupId === groupId || c.groupId === 'SHARED'))
       .filter((c) => (!andonId ? true : c.andonId.toUpperCase() === String(andonId).toUpperCase()))
       .filter((c) => (!status || status === 'all' ? true : status === 'active' ? c.status !== 'verified' : c.status === status))
       .filter((c) => (!type || type === 'all' ? true : c.type === type))
@@ -935,7 +936,7 @@ class DataStore {
 
   listTodos({ groupId, status, assigneeId, assigneeName, includeDismissed = false } = {}) {
     return this.db.todos
-      .filter((t) => (!groupId || groupId === 'ALL' ? true : t.groupId === groupId))
+      .filter((t) => (!groupId || groupId === 'ALL' ? true : t.groupId === groupId || t.groupId === 'SHARED'))
       .filter((t) => {
         if (status === 'dismissed') return t.status === 'dismissed';
         if (!includeDismissed && t.status === 'dismissed') return false;
@@ -1067,24 +1068,25 @@ class DataStore {
       role: '產線成員'
     };
 
+    const nameMatches = (targetName) => {
+      if (!member.displayName || !targetName) return false;
+      const a = member.displayName.toLowerCase();
+      const b = String(targetName).toLowerCase();
+      return a === b || a.includes(b) || b.includes(a);
+    };
+
     const allTodos = this.listTodos({ groupId }).filter(
-      (t) =>
-        (member.userId && t.assigneeId === member.userId) ||
-        (member.displayName && t.assigneeName === member.displayName)
+      (t) => (member.userId && t.assigneeId === member.userId) || nameMatches(t.assigneeName)
     );
     const remainingTodos = allTodos.filter((t) => t.status !== 'done');
     const doneTodos = allTodos.filter((t) => t.status === 'done');
 
     const activeAndons = this.listAndons({ groupId, status: 'active' }).filter(
-      (a) =>
-        (member.userId && a.assigneeId === member.userId) ||
-        (member.displayName && a.assigneeName === member.displayName)
+      (a) => (member.userId && a.assigneeId === member.userId) || nameMatches(a.assigneeName)
     );
 
     const activeCountermeasures = this.listCountermeasures({ groupId, status: 'active' }).filter(
-      (c) =>
-        (member.userId && c.ownerId === member.userId) ||
-        (member.displayName && c.ownerName === member.displayName)
+      (c) => (member.userId && c.ownerId === member.userId) || nameMatches(c.ownerName)
     );
 
     const unclaimedAndons = this.listAndons({ groupId, status: 'open' }).filter(

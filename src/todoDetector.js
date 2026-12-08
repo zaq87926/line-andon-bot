@@ -132,31 +132,60 @@ function parseExpectedReply(text, now = new Date()) {
 
 /**
  * 偵測「@誰誰誰 做什麼事情，預計何時回覆」類型的非安燈交辦待辦
- * @returns {null | { assigneeName, title, dueDate, expectedReply, priority, autoDetected }}
+ * 支援單則訊息同時 @多位成員，以及 LINE 原生 event.message.mention.mentionees（含空白姓名如 @Allen 黃偉倫、@Orange Hsu）
+ * @returns {null | Array<{ assigneeId, assigneeName, title, dueDate, expectedReply, priority, autoDetected }>}
  */
-function detectNonAndonTodoFromText(rawText, { knownMembers = [] } = {}) {
+function detectNonAndonTodosFromText(rawText, { knownMembers = [], lineMentionees = [] } = {}) {
   const text = String(rawText || '').trim();
   if (!text || text.startsWith('/')) return null;
 
-  // 必須包含 @某人
-  const mentionMatch = text.match(/@([^\s,，。：:、@]{1,20})/);
-  if (!mentionMatch) return null;
+  const mentions = [];
+  let stripped = text;
 
-  const rawMention = mentionMatch[1].trim();
-  // 去掉 @人名 後的實際交辦內容
-  const afterMention = text.replace(mentionMatch[0], '').trim().replace(/^[,，：:、\s]+/, '');
+  // 1. 優先使用 LINE 原生 mentionees（精準支援含空白姓名與多人標記）
+  if (Array.isArray(lineMentionees) && lineMentionees.length > 0) {
+    const sorted = [...lineMentionees]
+      .filter((m) => m.type === 'user' || m.userId)
+      .sort((a, b) => b.index - a.index);
+    for (const m of sorted) {
+      const slice = text.slice(m.index, m.index + m.length);
+      const rawName = slice.replace(/^@/, '').trim();
+      mentions.unshift({ rawName, userId: m.userId || '' });
+      stripped = stripped.slice(0, m.index) + stripped.slice(m.index + m.length);
+    }
+  }
+
+  // 2. 若無 LINE mentionees（模擬器或純文字輸入），改由已知成員名稱 + @正規表示式抓取多人
+  if (mentions.length === 0) {
+    // 先比對已知含空白的成員名稱（例如 @Allen 黃偉倫、@Orange Hsu、@Shirley 若瑋）
+    const sortedMembers = [...knownMembers].sort((a, b) => b.displayName.length - a.displayName.length);
+    for (const mem of sortedMembers) {
+      const re = new RegExp(`@${mem.displayName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s,，。：:、@]|$)`, 'gi');
+      if (re.test(stripped)) {
+        mentions.push({ rawName: mem.displayName, userId: mem.userId || '' });
+        stripped = stripped.replace(re, ' ');
+      }
+    }
+    // 再抓其餘 @單字 標記（例如 @Bryan-張啟明）
+    const regex = /@([^\s,，。：:、@]{1,24})/g;
+    let match;
+    while ((match = regex.exec(stripped)) !== null) {
+      mentions.push({ rawName: match[1].trim(), userId: '' });
+    }
+    stripped = stripped.replace(regex, ' ');
+  }
+
+  if (mentions.length === 0) return null;
+
+  const afterMention = stripped.replace(/^[,，：:、\s]+/, '').replace(/\s{2,}/g, ' ').trim();
   if (!afterMention || afterMention.length < 3) return null;
-
-  // 過濾純打招呼 / 寒暄
   if (IGNORE_CASUAL_PATTERN.test(afterMention)) return null;
 
-  // 若沒有任何任務線索詞（例如「預計/回覆/確認/幫忙/整理/日期」等）且句子過短，不誤判
   const hasHint = TASK_HINT_PATTERN.test(afterMention);
   if (!hasHint && afterMention.length < 6) return null;
 
   const { dueDate, expectedReply, matchedPhrase } = parseExpectedReply(afterMention);
 
-  // 整理乾淨標題：去掉尾端「，預計...回覆」避免重複（保留核心事項）
   let title = afterMention;
   if (matchedPhrase && title.length > matchedPhrase.length + 3) {
     title = title
@@ -169,26 +198,41 @@ function detectNonAndonTodoFromText(rawText, { knownMembers = [] } = {}) {
   if (/緊急|急件|馬上|立刻|今天內|今日內|盡速/i.test(afterMention)) priority = '緊急';
   else if (/重要|儘快|盡快|明天|下班前/i.test(afterMention)) priority = '高';
 
-  // 若可對應到已知群組成員名稱，優先正規化姓名
-  const matchedMember = knownMembers.find(
-    (m) =>
-      m.displayName.toLowerCase() === rawMention.toLowerCase() ||
-      m.displayName.toLowerCase().includes(rawMention.toLowerCase()) ||
-      rawMention.toLowerCase().includes(m.displayName.toLowerCase())
-  );
+  const seenNames = new Set();
+  const tasks = [];
+  for (const m of mentions) {
+    const matchedMember =
+      knownMembers.find((km) => m.userId && km.userId === m.userId) ||
+      knownMembers.find(
+        (km) =>
+          km.displayName.toLowerCase() === m.rawName.toLowerCase() ||
+          km.displayName.toLowerCase().includes(m.rawName.toLowerCase()) ||
+          m.rawName.toLowerCase().includes(km.displayName.toLowerCase())
+      );
+    const finalName = matchedMember?.displayName || m.rawName;
+    if (!finalName || seenNames.has(finalName)) continue;
+    seenNames.add(finalName);
+    tasks.push({
+      assigneeId: m.userId || matchedMember?.userId || '',
+      assigneeName: finalName,
+      title: title.slice(0, 140),
+      dueDate,
+      expectedReply: expectedReply || '',
+      priority,
+      autoDetected: true
+    });
+  }
 
-  return {
-    assigneeId: matchedMember?.userId || '',
-    assigneeName: matchedMember?.displayName || rawMention,
-    title: title.slice(0, 100),
-    dueDate,
-    expectedReply: expectedReply || '',
-    priority,
-    autoDetected: true
-  };
+  return tasks.length ? tasks : null;
+}
+
+function detectNonAndonTodoFromText(rawText, opts = {}) {
+  const list = detectNonAndonTodosFromText(rawText, opts);
+  return list ? list[0] : null;
 }
 
 module.exports = {
   detectNonAndonTodoFromText,
+  detectNonAndonTodosFromText,
   parseExpectedReply
 };
