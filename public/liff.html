@@ -119,6 +119,38 @@
       padding: 16px;
     }
 
+    .group-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 9px 13px;
+      margin-bottom: 14px;
+      box-shadow: var(--shadow-xs);
+      font-size: 12.5px;
+    }
+
+    .group-bar.admin {
+      background: linear-gradient(135deg, #fffbeb 0%, #ffffff 70%);
+      border-color: #fde68a;
+    }
+
+    .group-select {
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: var(--text);
+      border-radius: 9px;
+      padding: 5px 10px;
+      font-size: 12.5px;
+      font-weight: 700;
+      outline: none;
+      cursor: pointer;
+    }
+
     .file-warning {
       background: #fffbeb;
       border: 1px solid #fde68a;
@@ -751,6 +783,7 @@
     <div id="fileProtocolBanner" class="file-warning" style="display:none;">
       <span>⚠️ 您目前以本機檔案（<code>file://</code>）開啟，已切換為離線展示資料。若要完整即時連動，請透過 <b>http://localhost:3000/liff.html</b> 開啟！</span>
     </div>
+    <div id="groupBarWrap"></div>
     <div id="appRoot">
       <div class="empty-state">載入產線即時資料中...</div>
     </div>
@@ -1030,13 +1063,35 @@
 
   <div class="toast" id="toast"></div>
 
+  <!-- 👑 跨群組查看權限管理 Modal（僅管理員可見） -->
+  <div class="modal-backdrop" id="adminModal">
+    <div class="modal" style="max-width:440px;">
+      <div class="modal-header">
+        <div class="modal-title">👑 跨群組查看權限管理</div>
+        <button class="btn btn-ghost btn-xs" onclick="closeModal('adminModal')">✕</button>
+      </div>
+      <p style="font-size:12px;color:var(--text-secondary);margin-bottom:12px;">
+        只有以下名單中的人員可以在 LIFF 切換查看不同群組或「全部群組」。一般成員嚴格鎖定只能看到自己所在群組的資料。
+      </p>
+      <div class="form-group">
+        <label>新增可跨群組查看人員（輸入 LINE 顯示名稱或 userId）</label>
+        <div style="display:flex;gap:6px;">
+          <input id="newAdminInput" class="form-control" placeholder="例：傅正光" />
+          <button type="button" class="btn btn-primary btn-sm" onclick="addAdminUi()">新增</button>
+        </div>
+      </div>
+      <div style="font-size:12px;font-weight:700;margin-bottom:6px;">目前跨群組管理員（點擊 ✕ 移除）</div>
+      <div id="adminListWrap" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+    </div>
+  </div>
+
   <script>
     const isFileProtocol = location.protocol === 'file:';
     const API_BASE = isFileProtocol ? 'http://localhost:3000' : '';
     const params = new URLSearchParams(location.search);
 
     const state = {
-      groupId: params.get('groupId') || 'DEMO-GROUP-01',
+      groupId: params.get('groupId') || '',
       userId: params.get('userId') || '',
       tab: params.get('tab') || 'my',
       andonStatusFilter: 'active',
@@ -1165,10 +1220,83 @@
         }
       }
       if (!state.userId && state.data.currentUser) state.userId = state.data.currentUser.userId;
+      if (state.data.groupId) state.groupId = state.data.groupId;
       renderHeader();
+      renderGroupBar();
       renderNavBadges();
       renderActiveTab();
       populateModalSelects();
+    }
+
+    function renderGroupBar() {
+      const wrap = document.getElementById('groupBarWrap');
+      if (!state.data) return;
+      const { isCrossGroupAdmin, groups = [], currentGroup, groupId } = state.data;
+      if (isCrossGroupAdmin) {
+        wrap.innerHTML = `
+          <div class="group-bar admin">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="badge badge-amber">👑 跨群組管理員</span>
+              <select class="group-select" onchange="switchGroup(this.value)">
+                <option value="ALL" ${groupId === 'ALL' ? 'selected' : ''}>全部群組（跨群總覽）</option>
+                ${groups.map((g) => `<option value="${esc(g.groupId)}" ${g.groupId === groupId ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}
+              </select>
+            </div>
+            <button class="btn btn-ghost btn-xs" onclick="openAdminModal()">管理權限名單</button>
+          </div>
+        `;
+      } else {
+        wrap.innerHTML = `
+          <div class="group-bar">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="badge badge-slate">🔒 群組隔離中</span>
+              <span style="font-weight:700;color:var(--text);">${esc(currentGroup?.name || '本群組')}</span>
+            </div>
+            <span style="font-size:11px;color:var(--text-muted);">僅顯示本群組資料</span>
+          </div>
+        `;
+      }
+    }
+
+    function switchGroup(gid) {
+      state.groupId = gid;
+      refresh();
+    }
+
+    function openAdminModal() {
+      renderAdminList();
+      document.getElementById('adminModal').classList.add('open');
+    }
+
+    function renderAdminList() {
+      const admins = state.data?.crossGroupAdmins || [];
+      document.getElementById('adminListWrap').innerHTML = admins
+        .map((name) => `<span class="badge badge-amber" style="cursor:pointer;" onclick="removeAdminUi('${esc(name)}')">👑 ${esc(name)} ✕</span>`)
+        .join('');
+    }
+
+    async function addAdminUi() {
+      const inp = document.getElementById('newAdminInput');
+      const val = inp.value.trim();
+      if (!val) return;
+      const res = await api('/api/admin/cross-group-admins', {
+        method: 'PATCH',
+        body: JSON.stringify({ add: val })
+      });
+      state.data.crossGroupAdmins = res.crossGroupAdmins;
+      inp.value = '';
+      renderAdminList();
+      showToast(`已授予「${val}」跨群組查看權限`);
+    }
+
+    async function removeAdminUi(name) {
+      const res = await api('/api/admin/cross-group-admins', {
+        method: 'PATCH',
+        body: JSON.stringify({ remove: name })
+      });
+      state.data.crossGroupAdmins = res.crossGroupAdmins;
+      renderAdminList();
+      showToast(`已移除「${name}」跨群組權限`);
     }
 
     function renderHeader() {
@@ -1177,6 +1305,8 @@
       sel.innerHTML = members
         .map((m) => `<option value="${esc(m.userId)}" ${m.userId === currentUser?.userId ? 'selected' : ''}>${esc(m.displayName)} · ${esc(m.role)}</option>`)
         .join('');
+      // 正式 LINE LIFF 內登入本人帳號後，鎖定無法切換成別人（防止一般成員切換成管理員偷看他群）
+      sel.disabled = state.inLineLiff;
 
       const av = document.getElementById('userAvatar');
       av.textContent = (currentUser?.displayName || 'U').slice(0, 1);
@@ -1971,6 +2101,8 @@
 
     document.getElementById('userSelect').addEventListener('change', (e) => {
       state.userId = e.target.value;
+      // 切換檢視成員時清空手動選的 groupId，讓後端依該成員真實權限與所屬群組隔離
+      state.groupId = '';
       refresh();
     });
 
