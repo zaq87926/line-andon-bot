@@ -59,7 +59,7 @@ function sendJson(res, status, data) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Line-Signature'
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Line-Signature, X-Admin-Secret'
   });
   res.end(payload);
 }
@@ -90,7 +90,7 @@ async function handleRequest(req, res) {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, X-Line-Signature'
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Line-Signature, X-Admin-Secret'
     });
     return res.end();
   }
@@ -148,37 +148,144 @@ async function handleRequest(req, res) {
     return sendJson(res, 200, { ok: true, status: 'healthy', timestamp: new Date().toISOString() });
   }
 
-  // ===== 3. 資料讀取 API (LIFF & 模擬器共用，強制驗證跨群組查看權限) =====
-  if (pathname === '/api/bootstrap' && req.method === 'GET') {
-    const requestedGroupId = parsedUrl.searchParams.get('groupId') || '';
-    const userId = parsedUrl.searchParams.get('userId') || '';
-    const displayName = parsedUrl.searchParams.get('displayName') || '';
-    const allMembers = store.listMembers('ALL');
-    const activeMember = store.findMember(userId) || store.findMember(displayName) || allMembers[0];
-    const isAdmin = store.isCrossGroupAdmin({
-      userId: userId || activeMember?.userId,
-      displayName: displayName || activeMember?.displayName
-    });
+  // 共用零信任安全驗證函式：正式環境強制驗證 LINE ID Token，單純加好友不可偷看任何群組資料
+  const isProdAuth = config.isLineConfigured() && Boolean(config.LIFF_ID);
 
-    const fallbackGroup = store.db.groups[0]?.groupId || DEFAULT_GROUP_ID;
-    let effectiveGroupId = requestedGroupId || activeMember?.groupId || fallbackGroup;
-    // 嚴格群組隔離：非跨群組管理員不得查詢 ALL（若未帶特定群組則鎖定在其所屬群組）
-    if (!isAdmin && effectiveGroupId === 'ALL') {
-      effectiveGroupId = activeMember?.groupId && activeMember.groupId !== 'ALL' ? activeMember.groupId : fallbackGroup;
+  async function resolveApiAccess(requestedGroupId = '') {
+    const authHeader = req.headers.authorization || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const token = bearerToken || parsedUrl.searchParams.get('idToken') || '';
+    const adminSecret = req.headers['x-admin-secret'] || '';
+    const hasAdminSecret = Boolean(config.LINE_CHANNEL_SECRET && adminSecret && adminSecret === config.LINE_CHANNEL_SECRET);
+
+    if (hasAdminSecret) {
+      return {
+        authenticated: true,
+        isAdmin: true,
+        member: store.db.members[0] || { userId: 'ADMIN', displayName: '系統管理員', role: '跨群組管理員' },
+        allowedGroupIds: store.db.groups.map((g) => g.groupId),
+        effectiveGroupId: requestedGroupId || 'ALL',
+        noGroupAccess: false
+      };
     }
 
+    let identity = null;
+    if (isProdAuth) {
+      if (!token) {
+        return { authenticated: false, authRequired: true };
+      }
+      const verified = await lineClient.verifyLiffIdToken(token);
+      if (!verified) {
+        return { authenticated: false, authRequired: true, error: 'LINE 登入憑證無效或已過期，請重新開啟 LIFF' };
+      }
+      // 重要：登入 LIFF 本身絕不賦予任何 groupId，僅綁定已驗證的真實 userId/displayName
+      const member = store.upsertMember({
+        userId: verified.userId,
+        displayName: verified.displayName,
+        groupId: ''
+      });
+      identity = {
+        userId: verified.userId,
+        displayName: verified.displayName || member?.displayName || '',
+        member
+      };
+    } else {
+      const qUserId = parsedUrl.searchParams.get('userId') || '';
+      const qName = parsedUrl.searchParams.get('displayName') || '';
+      const member =
+        store.findMemberExact({ userId: qUserId, displayName: qName }) ||
+        store.findMember(qUserId) ||
+        store.findMember(qName) ||
+        store.db.members[0];
+      identity = {
+        userId: member?.userId || qUserId,
+        displayName: member?.displayName || qName,
+        member
+      };
+    }
+
+    const isAdmin = store.isCrossGroupAdmin({
+      userId: identity.userId,
+      displayName: identity.displayName
+    });
+    const allowedGroupIds = isAdmin
+      ? store.db.groups.map((g) => g.groupId)
+      : store.getMemberGroupIds(identity.member);
+
+    let effectiveGroupId = '__NO_GROUP__';
+    let noGroupAccess = false;
+
+    if (isAdmin) {
+      effectiveGroupId = requestedGroupId || (store.db.groups.length > 1 ? 'ALL' : store.db.groups[0]?.groupId || DEFAULT_GROUP_ID);
+    } else if (allowedGroupIds.length === 0) {
+      effectiveGroupId = '__NO_GROUP__';
+      noGroupAccess = true;
+    } else if (requestedGroupId && allowedGroupIds.includes(requestedGroupId)) {
+      effectiveGroupId = requestedGroupId;
+    } else {
+      effectiveGroupId = allowedGroupIds[0];
+    }
+
+    return {
+      authenticated: true,
+      isAdmin,
+      member: identity.member || { userId: identity.userId, displayName: identity.displayName, role: '好友（未驗證群組）' },
+      allowedGroupIds,
+      effectiveGroupId,
+      noGroupAccess
+    };
+  }
+
+  // ===== 3. 資料讀取 API (LIFF & 模擬器共用，強制驗證 LINE 真實身分與所屬群組權限) =====
+  if (pathname === '/api/bootstrap' && req.method === 'GET') {
+    const requestedGroupId = parsedUrl.searchParams.get('groupId') || '';
+    const access = await resolveApiAccess(requestedGroupId);
+    if (!access.authenticated) {
+      return sendJson(res, 200, {
+        ok: true,
+        authRequired: true,
+        error: access.error || '',
+        config: {
+          liffId: config.LIFF_ID,
+          lineConfigured: config.isLineConfigured(),
+          sheetsMode: config.getSheetsMode(),
+          requireLineAuth: isProdAuth
+        }
+      });
+    }
+
+    const { isAdmin, member: activeMember, allowedGroupIds, effectiveGroupId, noGroupAccess } = access;
     const visibleGroups = isAdmin
       ? store.db.groups
-      : store.db.groups.filter((g) => g.groupId === effectiveGroupId);
-    const currentGroup = store.db.groups.find((g) => g.groupId === effectiveGroupId) || {
-      groupId: effectiveGroupId,
-      name: effectiveGroupId === 'ALL' ? '全部群組（跨群組總覽）' : effectiveGroupId
-    };
+      : store.db.groups.filter((g) => allowedGroupIds.includes(g.groupId));
 
-    const members = isAdmin ? allMembers : store.listMembers(effectiveGroupId);
+    const currentGroup = noGroupAccess
+      ? { groupId: '__NO_GROUP__', name: '尚未驗證任何所屬群組' }
+      : store.db.groups.find((g) => g.groupId === effectiveGroupId) || {
+          groupId: effectiveGroupId,
+          name: effectiveGroupId === 'ALL' ? '全部群組（跨群組總覽）' : effectiveGroupId
+        };
+
+    const members = noGroupAccess
+      ? [activeMember]
+      : isAdmin
+        ? store.listMembers('ALL')
+        : store.listMembers(effectiveGroupId);
+
+    const emptyStats = {
+      andon: { total: 0, open: 0, inProgress: 0, active: 0, resolved: 0, dismissed: 0, avgResolutionMinutes: 0 },
+      countermeasure: { total: 0, planned: 0, inProgress: 0, verifying: 0, verified: 0, active: 0, overdue: 0, closureRate: 100 },
+      todo: { total: 0, pending: 0, inProgress: 0, remaining: 0, done: 0, completionRate: 100 },
+      byCategory: [],
+      byStation: [],
+      byMember: [],
+      sync: { mode: config.getSheetsMode(), lastSyncMessage: '尚未驗證群組權限' }
+    };
 
     return sendJson(res, 200, {
       ok: true,
+      authRequired: false,
+      noGroupAccess,
       groupId: effectiveGroupId,
       currentGroup,
       isCrossGroupAdmin: isAdmin,
@@ -186,17 +293,19 @@ async function handleRequest(req, res) {
       groups: visibleGroups,
       members,
       currentUser: activeMember,
-      personal: store.getPersonalSummary({
-        userId: activeMember?.userId,
-        displayName: activeMember?.displayName,
-        groupId: effectiveGroupId
-      }),
-      andons: store.listAndons({ groupId: effectiveGroupId }),
-      dismissedAndons: store.listAndons({ groupId: effectiveGroupId, status: 'dismissed' }),
-      countermeasures: store.listCountermeasures({ groupId: effectiveGroupId }),
-      todos: store.listTodos({ groupId: effectiveGroupId }),
-      stats: store.getStats(effectiveGroupId),
-      detectionRules: store.getDetectionRules(),
+      personal: noGroupAccess
+        ? { member: activeMember, remainingTodos: [], doneCount: 0, totalTodoCount: 0, activeAndons: [], activeCountermeasures: [], unclaimedAndons: [] }
+        : store.getPersonalSummary({
+            userId: activeMember?.userId,
+            displayName: activeMember?.displayName,
+            groupId: effectiveGroupId
+          }),
+      andons: noGroupAccess ? [] : store.listAndons({ groupId: effectiveGroupId }),
+      dismissedAndons: noGroupAccess ? [] : store.listAndons({ groupId: effectiveGroupId, status: 'dismissed' }),
+      countermeasures: noGroupAccess ? [] : store.listCountermeasures({ groupId: effectiveGroupId }),
+      todos: noGroupAccess ? [] : store.listTodos({ groupId: effectiveGroupId }),
+      stats: noGroupAccess ? emptyStats : store.getStats(effectiveGroupId),
+      detectionRules: noGroupAccess ? { enabled: true, issueKeywords: [], helpKeywords: [] } : store.getDetectionRules(),
       privateInbox: store.listSimulatedPrivate(activeMember?.userId),
       categories: ANDON_CATEGORIES,
       severities: SEVERITIES,
@@ -205,12 +314,17 @@ async function handleRequest(req, res) {
       config: {
         liffId: config.LIFF_ID,
         lineConfigured: config.isLineConfigured(),
-        sheetsMode: config.getSheetsMode()
+        sheetsMode: config.getSheetsMode(),
+        requireLineAuth: isProdAuth
       }
     });
   }
 
   if (pathname === '/api/admin/cross-group-admins' && req.method === 'PATCH') {
+    const access = await resolveApiAccess();
+    if (!access.authenticated || !access.isAdmin) {
+      return sendJson(res, 403, { ok: false, error: '僅限跨群組管理員修改權限名單' });
+    }
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
     if (body.add) store.addCrossGroupAdmin(body.add);
     if (body.remove) store.removeCrossGroupAdmin(body.remove);
@@ -218,16 +332,21 @@ async function handleRequest(req, res) {
   }
 
   if (pathname === '/api/stats' && req.method === 'GET') {
-    const groupId = parsedUrl.searchParams.get('groupId') || DEFAULT_GROUP_ID;
-    return sendJson(res, 200, { ok: true, stats: store.getStats(groupId) });
+    const access = await resolveApiAccess(parsedUrl.searchParams.get('groupId') || '');
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無檢視權限' });
+    return sendJson(res, 200, { ok: true, stats: store.getStats(access.effectiveGroupId) });
   }
 
   // ===== 3.5 自動安燈偵測規則 API =====
   if (pathname === '/api/detection-rules' && req.method === 'GET') {
+    const access = await resolveApiAccess();
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無檢視權限' });
     return sendJson(res, 200, { ok: true, rules: store.getDetectionRules() });
   }
 
   if (pathname === '/api/detection-rules' && req.method === 'PATCH') {
+    const access = await resolveApiAccess();
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無修改權限' });
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
     if (body.addKeyword) {
       const rules = store.addDetectionKeyword(body.addKeyword, body.bucket || 'issueKeywords');
@@ -241,30 +360,33 @@ async function handleRequest(req, res) {
     return sendJson(res, 200, { ok: true, rules });
   }
 
-  // ===== 4. 成員登入註冊 (LIFF 自動同步 LINE Profile) =====
+  // ===== 4. 成員登入註冊 (僅更新名稱，絕不從前端任意授予 groupId 權限) =====
   if (pathname === '/api/members' && req.method === 'POST') {
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
     const member = store.upsertMember({
       userId: body.userId,
       displayName: body.displayName,
       role: body.role || '產線成員',
-      groupId: body.groupId || DEFAULT_GROUP_ID
+      groupId: ''
     });
     return sendJson(res, 201, { ok: true, member });
   }
 
   // ===== 5. 安燈 CRUD API =====
   if (pathname === '/api/andons' && req.method === 'GET') {
-    const groupId = parsedUrl.searchParams.get('groupId') || DEFAULT_GROUP_ID;
+    const access = await resolveApiAccess(parsedUrl.searchParams.get('groupId') || '');
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無檢視權限' });
     const status = parsedUrl.searchParams.get('status') || 'all';
     const category = parsedUrl.searchParams.get('category') || 'all';
-    return sendJson(res, 200, { ok: true, andons: store.listAndons({ groupId, status, category }) });
+    return sendJson(res, 200, { ok: true, andons: store.listAndons({ groupId: access.effectiveGroupId, status, category }) });
   }
 
   if (pathname === '/api/andons' && req.method === 'POST') {
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
+    const access = await resolveApiAccess(body.groupId || '');
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無操作權限' });
+    body.groupId = access.effectiveGroupId === 'ALL' ? (body.groupId || store.db.groups[0]?.groupId) : access.effectiveGroupId;
     const created = store.createAndon(body);
-    // 若設定了真實 LINE Token 且為真實群組 ID，主動推播安燈警報卡回群組
     if (body.notifyGroup && config.isLineConfigured() && created.groupId && created.groupId !== DEFAULT_GROUP_ID) {
       lineClient.pushMessage(created.groupId, [flex.buildAndonCard(created, created.groupId)]).catch(() => {});
     }
@@ -287,14 +409,15 @@ async function handleRequest(req, res) {
 
   // ===== 5.5 改善對策追蹤 CRUD API =====
   if (pathname === '/api/countermeasures' && req.method === 'GET') {
-    const groupId = parsedUrl.searchParams.get('groupId') || DEFAULT_GROUP_ID;
+    const access = await resolveApiAccess(parsedUrl.searchParams.get('groupId') || '');
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無檢視權限' });
     const andonId = parsedUrl.searchParams.get('andonId') || '';
     const status = parsedUrl.searchParams.get('status') || 'all';
     const type = parsedUrl.searchParams.get('type') || 'all';
     const overdueOnly = parsedUrl.searchParams.get('overdueOnly') === 'true';
     return sendJson(res, 200, {
       ok: true,
-      countermeasures: store.listCountermeasures({ groupId, andonId, status, type, overdueOnly })
+      countermeasures: store.listCountermeasures({ groupId: access.effectiveGroupId, andonId, status, type, overdueOnly })
     });
   }
 
@@ -321,14 +444,18 @@ async function handleRequest(req, res) {
 
   // ===== 6. 待辦事項 CRUD API =====
   if (pathname === '/api/todos' && req.method === 'GET') {
-    const groupId = parsedUrl.searchParams.get('groupId') || DEFAULT_GROUP_ID;
+    const access = await resolveApiAccess(parsedUrl.searchParams.get('groupId') || '');
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無檢視權限' });
     const status = parsedUrl.searchParams.get('status') || 'all';
     const assigneeId = parsedUrl.searchParams.get('assigneeId') || '';
-    return sendJson(res, 200, { ok: true, todos: store.listTodos({ groupId, status, assigneeId }) });
+    return sendJson(res, 200, { ok: true, todos: store.listTodos({ groupId: access.effectiveGroupId, status, assigneeId }) });
   }
 
   if (pathname === '/api/todos' && req.method === 'POST') {
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
+    const access = await resolveApiAccess(body.groupId || '');
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無操作權限' });
+    body.groupId = access.effectiveGroupId === 'ALL' ? (body.groupId || store.db.groups[0]?.groupId) : access.effectiveGroupId;
     const created = store.createTodo(body);
     return sendJson(res, 201, { ok: true, todo: created, stats: store.getStats(created.groupId) });
   }
@@ -359,6 +486,10 @@ async function handleRequest(req, res) {
   }
 
   if (pathname === '/api/admin/import-snapshot' && req.method === 'POST') {
+    const access = await resolveApiAccess();
+    if (!access.authenticated || !access.isAdmin) {
+      return sendJson(res, 403, { ok: false, error: '需要管理員權限或 X-Admin-Secret' });
+    }
     const raw = (await readRawBody(req)).toString('utf8') || '{}';
     const ok = store.importSnapshot(raw);
     if (!ok) return sendJson(res, 400, { ok: false, error: '無效的快照格式' });
@@ -367,6 +498,10 @@ async function handleRequest(req, res) {
   }
 
   if (pathname === '/api/report/send' && req.method === 'POST') {
+    const access = await resolveApiAccess();
+    if (!access.authenticated || !access.isAdmin) {
+      return sendJson(res, 403, { ok: false, error: '僅限管理員手動發送晨報' });
+    }
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
     const results = await scheduler.sendDailyReport({
       groupId: body.groupId,
@@ -376,22 +511,31 @@ async function handleRequest(req, res) {
   }
 
   if (pathname === '/api/export/andons.csv' && req.method === 'GET') {
-    const groupId = parsedUrl.searchParams.get('groupId') || DEFAULT_GROUP_ID;
-    return sendCsv(res, `安燈統計紀錄_${new Date().toISOString().slice(0, 10)}.csv`, store.exportAndonsCsv(groupId));
+    const access = await resolveApiAccess(parsedUrl.searchParams.get('groupId') || '');
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無匯出權限' });
+    return sendCsv(res, `安燈統計紀錄_${new Date().toISOString().slice(0, 10)}.csv`, store.exportAndonsCsv(access.effectiveGroupId));
   }
 
   if (pathname === '/api/export/countermeasures.csv' && req.method === 'GET') {
-    const groupId = parsedUrl.searchParams.get('groupId') || DEFAULT_GROUP_ID;
-    return sendCsv(res, `改善對策追蹤表_${new Date().toISOString().slice(0, 10)}.csv`, store.exportCountermeasuresCsv(groupId));
+    const access = await resolveApiAccess(parsedUrl.searchParams.get('groupId') || '');
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無匯出權限' });
+    return sendCsv(res, `改善對策追蹤表_${new Date().toISOString().slice(0, 10)}.csv`, store.exportCountermeasuresCsv(access.effectiveGroupId));
   }
 
   if (pathname === '/api/export/todos.csv' && req.method === 'GET') {
-    const groupId = parsedUrl.searchParams.get('groupId') || DEFAULT_GROUP_ID;
-    return sendCsv(res, `待辦事項清單_${new Date().toISOString().slice(0, 10)}.csv`, store.exportTodosCsv(groupId));
+    const access = await resolveApiAccess(parsedUrl.searchParams.get('groupId') || '');
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無匯出權限' });
+    return sendCsv(res, `待辦事項清單_${new Date().toISOString().slice(0, 10)}.csv`, store.exportTodosCsv(access.effectiveGroupId));
   }
 
-  // ===== 8. 本機 LINE 群組模擬測試 API =====
+  // ===== 8. 本機 LINE 群組模擬測試 API（正式環境停用重設，防止路人誤清空正式資料）=====
   if (pathname === '/api/sim/event' && req.method === 'POST') {
+    if (isProdAuth) {
+      const access = await resolveApiAccess();
+      if (!access.authenticated || !access.isAdmin) {
+        return sendJson(res, 403, { ok: false, error: '正式環境僅限管理員使用模擬器' });
+      }
+    }
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
     const groupId = body.groupId || DEFAULT_GROUP_ID;
     const userId = body.userId || 'U_LIN_001';
@@ -431,6 +575,9 @@ async function handleRequest(req, res) {
   }
 
   if (pathname === '/api/sim/reset' && req.method === 'POST') {
+    if (isProdAuth) {
+      return sendJson(res, 403, { ok: false, error: '正式環境已鎖定禁止重設為示範資料' });
+    }
     store.resetDemo();
     return sendJson(res, 200, { ok: true, message: '已重設為預設產線示範資料' });
   }
