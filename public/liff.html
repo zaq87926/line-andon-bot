@@ -1458,6 +1458,19 @@
       return '<span class="badge badge-slate">一般</span>';
     }
 
+    function canCurrentUserClose(item) {
+      if (!state.data?.currentUser || !item) return false;
+      if (state.data.isCrossGroupAdmin) return true;
+      const u = state.data.currentUser;
+      const uIds = [u.userId, ...(u.userIds || [])].filter(Boolean).map((s) => String(s).toLowerCase());
+      const uName = String(u.displayName || '').trim().toLowerCase();
+      const openerId = String(item.reporterId || item.creatorId || '').trim().toLowerCase();
+      const openerName = String(item.reporterName || item.creatorName || '').trim().toLowerCase();
+      if (openerId && uIds.includes(openerId)) return true;
+      if (openerName && uName && openerName === uName) return true;
+      return false;
+    }
+
     function renderActiveTab() {
       const root = document.getElementById('appRoot');
       if (state.tab === 'my') root.innerHTML = renderMyTab();
@@ -1622,7 +1635,11 @@
                   ${a.status === 'open' ? `<button class="btn btn-amber btn-sm" onclick="ackAndon('${a.id}')">我來處理</button>` : ''}
                   ${
                     a.status !== 'resolved'
-                      ? `<button class="btn btn-green btn-sm" onclick="openResolveModal('${a.id}', '${esc(a.title)}', '${esc(a.rootCause || '')}')">標記復歸</button>
+                      ? `${
+                          canCurrentUserClose(a)
+                            ? `<button class="btn btn-green btn-sm" onclick="openResolveModal('${a.id}', '${esc(a.title)}', '${esc(a.rootCause || '')}')">開單人復歸結案</button>`
+                            : `<span class="badge badge-slate">🔒 限開單人 ${esc(a.reporterName)} 結案</span>`
+                        }
                          <button class="btn btn-ghost btn-sm" onclick="andonToTodo('${a.id}')">轉為待辦</button>`
                       : `<button class="btn btn-ghost btn-sm" onclick="reopenAndon('${a.id}')">重新亮燈</button>`
                   }
@@ -1681,15 +1698,17 @@
             ${c.status === 'planned' ? `<button class="btn btn-primary btn-sm" onclick="updateCmStatus('${c.id}', 'in_progress')">開始執行</button>` : ''}
             ${
               c.status === 'planned' || c.status === 'in_progress'
-                ? `<button class="btn btn-soft-purple btn-sm" onclick="openVerifyModal('${c.id}', '${esc(c.action)}', 'verifying', '${esc(c.effectivenessNote || '')}')">進入效果確認</button>`
+                ? `<button class="btn btn-soft-purple btn-sm" onclick="openVerifyModal('${c.id}', '${esc(c.action)}', 'verifying', '${esc(c.effectivenessNote || '')}', ${canCurrentUserClose(c)})">進入效果確認</button>`
                 : ''
             }
             ${
               c.status !== 'verified'
-                ? `<button class="btn btn-green btn-sm" onclick="openVerifyModal('${c.id}', '${esc(c.action)}', 'verified', '${esc(c.effectivenessNote || '')}')">填寫驗證結案</button>`
+                ? canCurrentUserClose(c)
+                  ? `<button class="btn btn-green btn-sm" onclick="openVerifyModal('${c.id}', '${esc(c.action)}', 'verified', '${esc(c.effectivenessNote || '')}', true)">開單人驗證結案</button>`
+                  : `<span class="badge badge-slate">🔒 限開單人 ${esc(c.creatorName)} 結案</span>`
                 : `<button class="btn btn-ghost btn-sm" onclick="updateCmStatus('${c.id}', 'verifying')">重開追蹤</button>`
             }
-            <button class="btn btn-ghost btn-sm" style="margin-left:auto;color:var(--red);" onclick="deleteCm('${c.id}')">刪除</button>
+            ${canCurrentUserClose(c) ? `<button class="btn btn-ghost btn-sm" style="margin-left:auto;color:var(--red);" onclick="deleteCm('${c.id}')">刪除</button>` : ''}
           </div>
         </article>
       `;
@@ -1697,9 +1716,12 @@
 
     function renderTodoCardHtml(t) {
       const isDone = t.status === 'done';
+      const isReview = t.status === 'pending_review';
+      const canClose = canCurrentUserClose(t);
+      const nextCheckStatus = isDone ? 'pending' : (canClose ? 'done' : 'pending_review');
       return `
         <article class="todo-card ${isDone ? 'done' : ''}">
-          <button class="todo-check ${isDone ? 'checked' : ''}" onclick="toggleTodo('${t.id}', '${isDone ? 'pending' : 'done'}')" title="${isDone ? '改為未完成' : '標記完成'}">
+          <button class="todo-check ${isDone ? 'checked' : ''}" onclick="toggleTodo('${t.id}', '${nextCheckStatus}')" title="${isDone ? '改為未完成' : (canClose ? '開單人確認結案' : '回報完成待開單人驗收')}">
             ${isDone ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
           </button>
           <div class="todo-body">
@@ -1707,6 +1729,7 @@
               <span class="badge badge-slate">${esc(t.id)}</span>
               ${priorityBadge(t.priority)}
               ${t.status === 'in_progress' ? '<span class="badge badge-blue">進行中</span>' : ''}
+              ${isReview ? '<span class="badge badge-purple">待開單人驗收</span>' : ''}
               ${t.autoDetected ? '<span class="badge badge-purple">非安燈交辦</span>' : ''}
               ${t.isOverdue ? '<span class="badge badge-red">已逾期</span>' : ''}
               ${t.linkedAndonId ? `<span class="badge badge-red">關聯 ${esc(t.linkedAndonId)}</span>` : ''}
@@ -1716,15 +1739,21 @@
             <div class="meta-bar">
               <span>負責：<b>${esc(t.assigneeName)}</b></span>
               <span style="${t.isOverdue ? 'color:var(--red);font-weight:700;' : ''}">預計回覆：${esc(t.expectedReply || t.dueDate || '-')}</span>
-              <span>交辦：${esc(t.creatorName)}</span>
+              <span>開單人：<b>${esc(t.creatorName)}</b></span>
             </div>
             ${
               !isDone
                 ? `
               <div class="item-actions" style="margin-top:9px;padding-top:8px;">
                 ${t.status === 'pending' ? `<button class="btn btn-ghost btn-xs" onclick="toggleTodo('${t.id}', 'in_progress')">開始進行</button>` : ''}
-                <button class="btn btn-green btn-xs" onclick="toggleTodo('${t.id}', 'done')">標記完成</button>
-                <button class="btn btn-ghost btn-xs" style="margin-left:auto;color:var(--red);" onclick="deleteTodo('${t.id}')">刪除</button>
+                ${
+                  canClose
+                    ? `<button class="btn btn-green btn-xs" onclick="toggleTodo('${t.id}', 'done')">開單人確認結案</button>`
+                    : isReview
+                      ? `<span class="badge badge-purple">已送驗 · 等開單人 ${esc(t.creatorName)} 結案</span>`
+                      : `<button class="btn btn-soft-purple btn-xs" onclick="toggleTodo('${t.id}', 'pending_review')">回報完成（送開單人驗收）</button>`
+                }
+                ${canClose ? `<button class="btn btn-ghost btn-xs" style="margin-left:auto;color:var(--red);" onclick="deleteTodo('${t.id}')">刪除</button>` : ''}
               </div>
             `
                 : ''
@@ -2030,10 +2059,13 @@
       }
       document.getElementById('cmModal').classList.add('open');
     }
-    function openVerifyModal(id, title, defaultStatus, existingNote) {
+    function openVerifyModal(id, title, defaultStatus, existingNote, canClose = true) {
       document.getElementById('verifyCmId').value = id;
       document.getElementById('verifyCmTitle').textContent = `${id} · ${title}`;
-      document.getElementById('verifyStatusSelect').value = defaultStatus || 'verified';
+      const sel = document.getElementById('verifyStatusSelect');
+      const verifiedOpt = sel.querySelector('option[value="verified"]');
+      if (verifiedOpt) verifiedOpt.disabled = !canClose;
+      sel.value = canClose ? (defaultStatus || 'verified') : 'verifying';
       document.getElementById('verifyNoteInput').value = existingNote || '';
       document.getElementById('verifyModal').classList.add('open');
     }
@@ -2165,8 +2197,18 @@
     }
 
     async function toggleTodo(id, status) {
-      await api(`/api/todos/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
-      showToast(status === 'done' ? `已完成 ${id}` : `已更新 ${id} 狀態`);
+      try {
+        await api(`/api/todos/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+        showToast(
+          status === 'done'
+            ? `已由開單人確認結案 ${id}`
+            : status === 'pending_review'
+              ? `已回報完成 ${id}，待開單人確認結案`
+              : `已更新 ${id} 狀態`
+        );
+      } catch (err) {
+        showToast(err.message);
+      }
       await refresh();
     }
 
