@@ -84,6 +84,7 @@ function createSeedData() {
       lastSyncStatus: 'idle',
       lastSyncMessage: '尚未設定 Google 試算表同步（目前使用本機儲存）'
     },
+    crossGroupAdmins: [...config.CROSS_GROUP_ADMINS],
     detectionRules: JSON.parse(JSON.stringify(DEFAULT_DETECTION_RULES)),
     groups: [
       {
@@ -457,6 +458,10 @@ class DataStore {
           this.db.detectionRules = JSON.parse(JSON.stringify(DEFAULT_DETECTION_RULES));
           migrated = true;
         }
+        if (!Array.isArray(this.db.crossGroupAdmins)) {
+          this.db.crossGroupAdmins = [...config.CROSS_GROUP_ADMINS];
+          migrated = true;
+        }
         if (migrated) this.save(false);
         return;
       } catch (err) {
@@ -486,6 +491,7 @@ class DataStore {
       version: 2,
       exportedAt: new Date().toISOString(),
       meta: this.db.meta,
+      crossGroupAdmins: this.getCrossGroupAdmins(),
       detectionRules: this.getDetectionRules(),
       groups: this.db.groups,
       members: this.db.members,
@@ -510,6 +516,10 @@ class DataStore {
         lastSyncStatus: 'restored',
         lastSyncMessage: '已於啟動時從 Google 試算表自動回載完整資料'
       },
+      crossGroupAdmins:
+        Array.isArray(parsed.crossGroupAdmins) && parsed.crossGroupAdmins.length
+          ? parsed.crossGroupAdmins
+          : [...config.CROSS_GROUP_ADMINS],
       detectionRules: parsed.detectionRules || JSON.parse(JSON.stringify(DEFAULT_DETECTION_RULES)),
       groups: Array.isArray(parsed.groups) && parsed.groups.length ? parsed.groups : createSeedData().groups,
       members: Array.isArray(parsed.members) && parsed.members.length ? parsed.members : createSeedData().members,
@@ -520,6 +530,94 @@ class DataStore {
     };
     this.save(false);
     return true;
+  }
+
+  // ===== Cross-Group Admin Permissions (限定跨群組查看權限) =====
+
+  getCrossGroupAdmins() {
+    const combined = new Set([
+      ...(Array.isArray(this.db.crossGroupAdmins) ? this.db.crossGroupAdmins : []),
+      ...(config.CROSS_GROUP_ADMINS || [])
+    ]);
+    return Array.from(combined).filter(Boolean);
+  }
+
+  isCrossGroupAdmin({ userId = '', displayName = '' } = {}) {
+    const admins = this.getCrossGroupAdmins();
+    if (!admins.length) return false;
+    const uid = String(userId || '').trim().toLowerCase();
+    const name = String(displayName || '').trim().toLowerCase();
+    return admins.some((a) => {
+      const target = String(a).trim().toLowerCase();
+      if (!target) return false;
+      if (uid && uid === target) return true;
+      if (name && (name === target || name.includes(target) || target.includes(name))) return true;
+      return false;
+    });
+  }
+
+  addCrossGroupAdmin(identifier) {
+    const clean = String(identifier || '').replace(/^@/, '').trim();
+    if (!clean) return this.getCrossGroupAdmins();
+    if (!Array.isArray(this.db.crossGroupAdmins)) this.db.crossGroupAdmins = [...config.CROSS_GROUP_ADMINS];
+    if (!this.db.crossGroupAdmins.includes(clean)) {
+      this.db.crossGroupAdmins.push(clean);
+      this.save(true, `addAdmin:${clean}`);
+    }
+    return this.getCrossGroupAdmins();
+  }
+
+  removeCrossGroupAdmin(identifier) {
+    const clean = String(identifier || '').replace(/^@/, '').trim().toLowerCase();
+    if (!Array.isArray(this.db.crossGroupAdmins)) this.db.crossGroupAdmins = [];
+    this.db.crossGroupAdmins = this.db.crossGroupAdmins.filter((a) => a.toLowerCase() !== clean);
+    this.save(true, `removeAdmin:${clean}`);
+    return this.getCrossGroupAdmins();
+  }
+
+  /**
+   * 將原本匯入的舊群組資料（依群組名稱或舊 ID）精準綁定到目前真實 LINE 群組 ID
+   */
+  bindGroupData(sourceQuery, targetGroupId) {
+    const q = String(sourceQuery || '').trim().toLowerCase();
+    if (!q || !targetGroupId) return null;
+    const sourceGroup = this.db.groups.find(
+      (g) => g.groupId.toLowerCase() === q || g.name.toLowerCase() === q || g.name.toLowerCase().includes(q)
+    );
+    if (!sourceGroup) return null;
+    const oldId = sourceGroup.groupId;
+    if (oldId === targetGroupId) {
+      return { groupName: sourceGroup.name, movedAndons: 0, movedTodos: 0, movedCms: 0 };
+    }
+
+    let movedAndons = 0;
+    let movedTodos = 0;
+    let movedCms = 0;
+
+    for (const a of this.db.andons) {
+      if (a.groupId === oldId) { a.groupId = targetGroupId; movedAndons++; }
+    }
+    for (const t of this.db.todos) {
+      if (t.groupId === oldId) { t.groupId = targetGroupId; movedTodos++; }
+    }
+    for (const c of this.db.countermeasures || []) {
+      if (c.groupId === oldId) { c.groupId = targetGroupId; movedCms++; }
+    }
+    for (const m of this.db.members) {
+      if (m.groupId === oldId) m.groupId = targetGroupId;
+    }
+
+    // 合併群組紀錄（保留友善中文名稱）
+    const existingTarget = this.db.groups.find((g) => g.groupId === targetGroupId);
+    if (existingTarget) {
+      existingTarget.name = sourceGroup.name;
+      this.db.groups = this.db.groups.filter((g) => g.groupId !== oldId);
+    } else {
+      sourceGroup.groupId = targetGroupId;
+    }
+
+    this.save(true, `bindGroup:${sourceGroup.name}->${targetGroupId}`);
+    return { groupName: sourceGroup.name, movedAndons, movedTodos, movedCms };
   }
 
   // ===== Groups & Members =====
@@ -657,7 +755,7 @@ class DataStore {
 
   listAndons({ groupId, status, category, assigneeId, includeDismissed = false } = {}) {
     return this.db.andons
-      .filter((a) => (!groupId || groupId === 'ALL' ? true : a.groupId === groupId || a.groupId === 'SHARED'))
+      .filter((a) => (!groupId || groupId === 'ALL' ? true : a.groupId === groupId))
       .filter((a) => {
         if (status === 'dismissed') return a.status === 'dismissed';
         if (!includeDismissed && a.status === 'dismissed') return false;
@@ -806,7 +904,7 @@ class DataStore {
   listCountermeasures({ groupId, andonId, status, type, ownerId, ownerName, overdueOnly } = {}) {
     const rank = { in_progress: 0, planned: 1, verifying: 2, verified: 3 };
     return (this.db.countermeasures || [])
-      .filter((c) => (!groupId || groupId === 'ALL' ? true : c.groupId === groupId || c.groupId === 'SHARED'))
+      .filter((c) => (!groupId || groupId === 'ALL' ? true : c.groupId === groupId))
       .filter((c) => (!andonId ? true : c.andonId.toUpperCase() === String(andonId).toUpperCase()))
       .filter((c) => (!status || status === 'all' ? true : status === 'active' ? c.status !== 'verified' : c.status === status))
       .filter((c) => (!type || type === 'all' ? true : c.type === type))
@@ -936,7 +1034,7 @@ class DataStore {
 
   listTodos({ groupId, status, assigneeId, assigneeName, includeDismissed = false } = {}) {
     return this.db.todos
-      .filter((t) => (!groupId || groupId === 'ALL' ? true : t.groupId === groupId || t.groupId === 'SHARED'))
+      .filter((t) => (!groupId || groupId === 'ALL' ? true : t.groupId === groupId))
       .filter((t) => {
         if (status === 'dismissed') return t.status === 'dismissed';
         if (!includeDismissed && t.status === 'dismissed') return false;

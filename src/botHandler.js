@@ -264,7 +264,15 @@ async function processSingleEvent(event, { simulated = false } = {}) {
     const params = new URLSearchParams(event.postback?.data || '');
     const action = params.get('action') || '';
     const id = params.get('id') || '';
-    const targetGroupId = params.get('groupId') || actor.groupId;
+    const requestedGroupId = params.get('groupId') || actor.groupId;
+    const isAdmin = store.isCrossGroupAdmin(actor);
+    // 嚴格群組隔離：非跨群組管理員只能操作目前所在群組，不可越權指定 ALL 或其他群組
+    const targetGroupId =
+      actor.sourceType !== 'user' && !isAdmin
+        ? actor.groupId
+        : requestedGroupId === 'ALL' && !isAdmin
+          ? actor.groupId
+          : requestedGroupId;
     actor.groupId = targetGroupId;
 
     if (action === 'dashboard') {
@@ -698,6 +706,72 @@ async function processSingleEvent(event, { simulated = false } = {}) {
 
     if (/^\/?(?:晨報|早會晨報|早會報表|日報|digest)$/i.test(text)) {
       return { actor, replies: [buildDailyDigestForGroup(actor.groupId)], privatePush: null };
+    }
+
+    // 👑 跨群組管理員專屬指令：/全廠統計、/跨群待辦、/管理員、/綁定群組
+    if (/^\/?(?:全廠統計|跨群統計|全部統計)$/i.test(text)) {
+      if (!store.isCrossGroupAdmin(actor)) {
+        return { actor, replies: [{ type: 'text', text: '🔒 此指令僅限「跨群組管理員」使用，一般成員僅能查看本群組資料。' }], privatePush: null };
+      }
+      return { actor, replies: [flex.buildStatsCard(store.getStats('ALL'), 'ALL')], privatePush: null };
+    }
+
+    if (/^\/?(?:跨群待辦|全部待辦)$/i.test(text)) {
+      if (!store.isCrossGroupAdmin(actor)) {
+        return { actor, replies: [{ type: 'text', text: '🔒 此指令僅限「跨群組管理員」使用。' }], privatePush: null };
+      }
+      const summary = store.getPersonalSummary({ userId: actor.userId, displayName: actor.displayName, groupId: 'ALL' });
+      return { actor, replies: [flex.buildPersonalTodoCard(summary, 'ALL')], privatePush: null };
+    }
+
+    const adminManageMatch = text.match(/^\/?管理員(?:\s+([+-])\s*(\S+))?$/i);
+    if (adminManageMatch) {
+      if (!store.isCrossGroupAdmin(actor)) {
+        return { actor, replies: [{ type: 'text', text: '🔒 僅限跨群組管理員可檢視或調整權限名單。' }], privatePush: null };
+      }
+      const op = adminManageMatch[1];
+      const targetName = adminManageMatch[2];
+      if (op === '+' && targetName) {
+        const list = store.addCrossGroupAdmin(targetName);
+        return { actor, replies: [{ type: 'text', text: `👑 已授予「${targetName}」跨群組查看權限！\n目前跨群組管理員：${list.join('、')}` }], privatePush: null };
+      }
+      if (op === '-' && targetName) {
+        const list = store.removeCrossGroupAdmin(targetName);
+        return { actor, replies: [{ type: 'text', text: `🔒 已移除「${targetName}」的跨群組權限。\n目前跨群組管理員：${list.join('、') || '無'}` }], privatePush: null };
+      }
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text: `👑 目前可跨群組查看的管理員：\n${store.getCrossGroupAdmins().join('、')}\n\n• 新增：/管理員 +姓名\n• 移除：/管理員 -姓名\n• 綁定舊群組資料：/綁定群組 群組名稱`
+          }
+        ],
+        privatePush: null
+      };
+    }
+
+    const bindGroupMatch = text.match(/^\/?綁定群組\s+(.+)$/i);
+    if (bindGroupMatch) {
+      if (!store.isCrossGroupAdmin(actor)) {
+        return { actor, replies: [{ type: 'text', text: '🔒 僅限跨群組管理員可執行群組資料綁定。' }], privatePush: null };
+      }
+      const res = store.bindGroupData(bindGroupMatch[1].trim(), actor.groupId);
+      if (!res) {
+        const available = store.db.groups.map((g) => `• ${g.name}`).join('\n');
+        return { actor, replies: [{ type: 'text', text: `找不到名為「${bindGroupMatch[1].trim()}」的舊群組資料。\n目前可綁定群組：\n${available}` }], privatePush: null };
+      }
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text: `✅ 已將「${res.groupName}」的資料精準綁定至本群組（共移入 ${res.movedTodos} 筆待辦、${res.movedAndons} 筆安燈、${res.movedCms} 筆對策）！\n現在本群組與其他群組資料完全隔離。`
+          },
+          flex.buildDashboardCard(store.getStats(actor.groupId), actor.groupId)
+        ],
+        privatePush: null
+      };
     }
 
     if (/^\/?(?:說明|指令|幫助|help)$/i.test(text)) {

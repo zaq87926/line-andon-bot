@@ -43,6 +43,10 @@ module.exports = {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
+  CROSS_GROUP_ADMINS: (process.env.CROSS_GROUP_ADMINS || '巫育嘉')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
   DAILY_REPORT_TIME: (process.env.DAILY_REPORT_TIME || '').trim(), // 例如 "08:30"（台北時間）
   DAILY_REPORT_DAYS: (process.env.DAILY_REPORT_DAYS || '1,2,3,4,5')
     .split(',')
