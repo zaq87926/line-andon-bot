@@ -462,6 +462,12 @@ class DataStore {
           this.db.crossGroupAdmins = [...config.CROSS_GROUP_ADMINS];
           migrated = true;
         }
+        for (const m of this.db.members || []) {
+          if (!Array.isArray(m.groupIds)) {
+            m.groupIds = m.groupId && m.groupId !== 'SHARED' ? [m.groupId] : [];
+            migrated = true;
+          }
+        }
         if (migrated) this.save(false);
         return;
       } catch (err) {
@@ -542,19 +548,7 @@ class DataStore {
     return Array.from(combined).filter(Boolean);
   }
 
-  isCrossGroupAdmin({ userId = '', displayName = '' } = {}) {
-    const admins = this.getCrossGroupAdmins();
-    if (!admins.length) return false;
-    const uid = String(userId || '').trim().toLowerCase();
-    const name = String(displayName || '').trim().toLowerCase();
-    return admins.some((a) => {
-      const target = String(a).trim().toLowerCase();
-      if (!target) return false;
-      if (uid && uid === target) return true;
-      if (name && (name === target || name.includes(target) || target.includes(name))) return true;
-      return false;
-    });
-  }
+  isCrossGroupAdminLegacyRemoved() { return false; }
 
   addCrossGroupAdmin(identifier) {
     const clean = String(identifier || '').replace(/^@/, '').trim();
@@ -605,6 +599,9 @@ class DataStore {
     }
     for (const m of this.db.members) {
       if (m.groupId === oldId) m.groupId = targetGroupId;
+      if (Array.isArray(m.groupIds) && m.groupIds.includes(oldId)) {
+        m.groupIds = [...new Set(m.groupIds.map((g) => (g === oldId ? targetGroupId : g)))];
+      }
     }
 
     // 合併群組紀錄（保留友善中文名稱）
@@ -637,13 +634,14 @@ class DataStore {
     return group;
   }
 
-  upsertMember({ userId, displayName, role = '產線成員', groupId = DEFAULT_GROUP_ID }) {
+  upsertMember({ userId, displayName, role = '產線成員', groupId = '' }) {
     if (!userId && !displayName) return null;
-    const gid = groupId || DEFAULT_GROUP_ID;
-    this.ensureGroup(gid);
+    const validGroupId = groupId && groupId !== 'ALL' && groupId !== 'SHARED' ? groupId : '';
+    if (validGroupId) this.ensureGroup(validGroupId);
+
     let member = userId ? this.db.members.find((m) => m.userId === userId) : null;
     if (!member && displayName) {
-      member = this.db.members.find((m) => m.displayName === displayName);
+      member = this.db.members.find((m) => m.displayName.toLowerCase() === String(displayName).trim().toLowerCase());
     }
     const palette = ['#0ea5e9', '#ef4444', '#f59e0b', '#8b5cf6', '#10b981', '#ec4899', '#6366f1'];
     if (!member) {
@@ -652,21 +650,94 @@ class DataStore {
         displayName: displayName || `成員-${String(userId).slice(-4)}`,
         role,
         avatarColor: palette[this.db.members.length % palette.length],
-        groupId: gid
+        groupId: validGroupId,
+        groupIds: validGroupId ? [validGroupId] : []
       };
       this.db.members.push(member);
       this.save(false);
-    } else if (displayName && member.displayName !== displayName && !displayName.startsWith('成員-')) {
-      member.displayName = displayName;
-      this.save(false);
+    } else {
+      let dirty = false;
+      if (!Array.isArray(member.groupIds)) {
+        member.groupIds = member.groupId ? [member.groupId] : [];
+        dirty = true;
+      }
+      // 若原本是舊 Provider 匯入的成員，新 Provider 真實 userId 登入時自動補記 alias
+      if (userId && member.userId !== userId && !userId.startsWith('U_')) {
+        if (!Array.isArray(member.userIds)) member.userIds = [member.userId];
+        if (!member.userIds.includes(userId)) {
+          member.userIds.push(userId);
+          dirty = true;
+        }
+      }
+      if (displayName && member.displayName !== displayName && !displayName.startsWith('成員-')) {
+        member.displayName = displayName;
+        dirty = true;
+      }
+      if (validGroupId && !member.groupIds.includes(validGroupId)) {
+        member.groupIds.push(validGroupId);
+        if (!member.groupId) member.groupId = validGroupId;
+        dirty = true;
+      }
+      if (dirty) this.save(false);
     }
     return member;
   }
 
+  getMemberGroupIds(member) {
+    if (!member) return [];
+    const set = new Set();
+    if (Array.isArray(member.groupIds)) {
+      for (const gid of member.groupIds) {
+        if (gid && gid !== 'ALL' && gid !== 'SHARED') set.add(gid);
+      }
+    }
+    if (member.groupId && member.groupId !== 'ALL' && member.groupId !== 'SHARED') {
+      set.add(member.groupId);
+    }
+    return Array.from(set);
+  }
+
+  findMemberExact({ userId = '', displayName = '' } = {}) {
+    const uid = String(userId || '').trim().toLowerCase();
+    const name = String(displayName || '').trim().toLowerCase();
+    if (uid) {
+      const byUid =
+        this.db.members.find((m) => m.userId.toLowerCase() === uid) ||
+        this.db.members.find((m) => Array.isArray(m.userIds) && m.userIds.some((u) => u.toLowerCase() === uid));
+      if (byUid) return byUid;
+    }
+    if (name) {
+      const byName = this.db.members.find((m) => m.displayName.trim().toLowerCase() === name);
+      if (byName) return byName;
+    }
+    return null;
+  }
+
+  canAccessGroup(actor, targetGroupId) {
+    if (this.isCrossGroupAdmin(actor)) return true;
+    if (!targetGroupId || targetGroupId === 'ALL' || targetGroupId === '__PERSONAL_ONLY__') return false;
+    const member = this.findMemberExact(actor);
+    if (!member) return false;
+    return this.getMemberGroupIds(member).includes(targetGroupId);
+  }
+
+  isCrossGroupAdmin({ userId = '', displayName = '' } = {}) {
+    const admins = this.getCrossGroupAdmins();
+    if (!admins.length) return false;
+    const uid = String(userId || '').trim().toLowerCase();
+    const name = String(displayName || '').trim().toLowerCase();
+    return admins.some((a) => {
+      const target = String(a).trim().toLowerCase();
+      if (!target) return false;
+      if (uid && uid === target) return true;
+      if (name && name === target) return true;
+      return false;
+    });
+  }
+
   listMembers(groupId) {
     if (!groupId || groupId === 'ALL') return this.db.members;
-    const filtered = this.db.members.filter((m) => !m.groupId || m.groupId === groupId);
-    return filtered.length ? filtered : this.db.members;
+    return this.db.members.filter((m) => this.getMemberGroupIds(m).includes(groupId));
   }
 
   findMember(query) {
@@ -675,6 +746,7 @@ class DataStore {
     if (!clean) return null;
     return (
       this.db.members.find((m) => m.userId.toLowerCase() === clean) ||
+      this.db.members.find((m) => Array.isArray(m.userIds) && m.userIds.some((u) => u.toLowerCase() === clean)) ||
       this.db.members.find((m) => m.displayName.toLowerCase() === clean) ||
       this.db.members.find((m) => m.displayName.toLowerCase().includes(clean)) ||
       this.db.members.find((m) => clean.includes(m.displayName.toLowerCase())) ||

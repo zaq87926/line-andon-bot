@@ -8,11 +8,13 @@ const flex = require('./flexTemplates');
 
 async function resolveActor(event) {
   const source = event.source || {};
-  const groupId = source.groupId || source.roomId || event.groupId || DEFAULT_GROUP_ID;
+  const sourceType = source.type || 'group';
+  // 關鍵安全修正：1 對 1 好友聊天（source.type === 'user'）不可套用 DEFAULT_GROUP_ID 或其他群組！
+  const rawGroupId = sourceType === 'user' ? '' : (source.groupId || source.roomId || event.groupId || DEFAULT_GROUP_ID);
   const userId = source.userId || event.userId || 'U_GUEST';
 
   let displayName = event.displayName || '';
-  const existing = store.findMember(userId);
+  const existing = store.findMemberExact({ userId });
   if (!displayName && existing) {
     displayName = existing.displayName;
   }
@@ -26,12 +28,27 @@ async function resolveActor(event) {
   }
   if (!displayName) displayName = `成員-${String(userId).slice(-4)}`;
 
-  const member = store.upsertMember({ userId, displayName, groupId });
+  // 只有在真實群組內發言/點擊時，才把該群組加入成員的授權 groupIds（單純加好友 groupId 為空，不授權任何群組）
+  const member = store.upsertMember({ userId, displayName, groupId: rawGroupId });
+  const allowedGroupIds = store.getMemberGroupIds(member);
+  const isAdmin = store.isCrossGroupAdmin({ userId: member.userId, displayName: member.displayName });
+
+  // 若在 1 對 1 聊天室：管理員預設看 ALL，有單一授權群組者看該群組，無授權群組者（剛加好友）鎖定為 ''
+  let effectiveGroupId = rawGroupId;
+  if (sourceType === 'user') {
+    if (isAdmin) effectiveGroupId = 'ALL';
+    else if (allowedGroupIds.length === 1) effectiveGroupId = allowedGroupIds[0];
+    else effectiveGroupId = '';
+  }
+
   return {
-    groupId,
+    groupId: effectiveGroupId,
+    rawGroupId,
+    allowedGroupIds,
+    isAdmin,
     userId: member.userId,
     displayName: member.displayName,
-    sourceType: source.type || 'group'
+    sourceType
   };
 }
 
@@ -215,12 +232,33 @@ async function deliverPersonalTodos(actor, { simulated = false, forceGroupReply 
 async function processSingleEvent(event, { simulated = false } = {}) {
   const actor = await resolveActor(event);
 
+  // 0. 剛加好友事件（follow）：明確說明單純加好友不會開放任何群組資料
+  if (event.type === 'follow') {
+    return {
+      actor,
+      replies: [
+        {
+          type: 'text',
+          text:
+            `👋 ${actor.displayName} 您好，歡迎加入「產線安燈小幫手」！\n\n` +
+            `🔒 為保護各群組資料隱私，單獨加好友無法查看其他群組的安燈、對策或待辦。\n` +
+            `• 請直接回到您所屬的 LINE 群組內點擊看板或發言即可使用\n` +
+            `• 只有在您所屬的群組發言/報到過後，系統才會開放該群組給您查閱`
+        }
+      ],
+      privatePush: null
+    };
+  }
+
   // 查詢群組 ID（不受白名單限制，方便管理員初次設定白名單 / 晨報群組）
   if (
     event.type === 'message' &&
     event.message?.type === 'text' &&
     /^\/?(?:群組id|groupid|查群組)$/i.test((event.message.text || '').trim())
   ) {
+    if (actor.sourceType === 'user') {
+      return { actor, replies: [{ type: 'text', text: '請在「LINE 群組內」輸入 /群組ID 才能取得群組代碼喔！' }], privatePush: null };
+    }
     return {
       actor,
       replies: [
@@ -265,14 +303,16 @@ async function processSingleEvent(event, { simulated = false } = {}) {
     const action = params.get('action') || '';
     const id = params.get('id') || '';
     const requestedGroupId = params.get('groupId') || actor.groupId;
-    const isAdmin = store.isCrossGroupAdmin(actor);
-    // 嚴格群組隔離：非跨群組管理員只能操作目前所在群組，不可越權指定 ALL 或其他群組
-    const targetGroupId =
-      actor.sourceType !== 'user' && !isAdmin
-        ? actor.groupId
-        : requestedGroupId === 'ALL' && !isAdmin
-          ? actor.groupId
-          : requestedGroupId;
+    const isAdmin = actor.isAdmin;
+    // 嚴格群組隔離：非跨群組管理員只能操作自己被授權的群組
+    let targetGroupId = actor.sourceType !== 'user' ? actor.groupId : requestedGroupId;
+    if (!isAdmin && !store.canAccessGroup(actor, targetGroupId)) {
+      return {
+        actor,
+        replies: [{ type: 'text', text: '🔒 您尚未獲得此群組的查閱權限，請在您所屬的 LINE 群組內點擊操作。' }],
+        privatePush: null
+      };
+    }
     actor.groupId = targetGroupId;
 
     if (action === 'dashboard') {
@@ -492,6 +532,35 @@ async function processSingleEvent(event, { simulated = false } = {}) {
   if (event.type === 'message' && event.message?.type === 'text') {
     const text = (event.message.text || '').trim();
     if (!text) return { actor, replies: [], privatePush: null };
+
+    // 安全閘門：1 對 1 好友聊天室中，若使用者不是跨群管理員且沒有任何已驗證的所屬群組，全面禁止查詢任何群組資料！
+    if (actor.sourceType === 'user' && !actor.isAdmin && !actor.groupId) {
+      if (actor.allowedGroupIds.length > 1) {
+        return {
+          actor,
+          replies: [
+            {
+              type: 'text',
+              text: '🔒 您同時屬於多個群組，為避免群組資料混用，請直接回到各自的 LINE 群組內操作，或點開 LIFF 看板選擇您所屬的群組！'
+            }
+          ],
+          privatePush: null
+        };
+      }
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text:
+              '🔒 您目前僅為單純加好友狀態，尚未在任何公司 LINE 群組內報到。\n' +
+              '為保護各群組資料隱私，無法透過私訊查看群組安燈、對策或待辦。\n' +
+              '請回到您所屬的 LINE 群組內發言或點擊群組公告看板！'
+          }
+        ],
+        privatePush: null
+      };
+    }
 
     if (/^\/?(?:看板|選單|安燈看板|總覽|menu|andon)$/i.test(text)) {
       return { actor, replies: [flex.buildDashboardCard(store.getStats(actor.groupId), actor.groupId)], privatePush: null };

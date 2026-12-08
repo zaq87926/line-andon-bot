@@ -77,9 +77,69 @@ async function getMemberProfile({ groupId, roomId, userId }) {
   return null;
 }
 
+/**
+ * 透過 LINE 官方端點驗證前端 LIFF 傳來的 id_token 或 access_token，
+ * 防止任何人偽造 userId / displayName 冒充他人或管理員
+ */
+const verifiedTokenCache = new Map();
+async function verifyLiffIdToken(token) {
+  if (!token || !config.LIFF_ID) return null;
+  const cached = verifiedTokenCache.get(token);
+  if (cached && cached.exp * 1000 > Date.now() + 10000) {
+    return cached;
+  }
+  const clientId = String(config.LIFF_ID).split('-')[0];
+
+  // 方式 1：JWT 格式 id_token -> 官方 /oauth2/v2.1/verify
+  if (token.split('.').length === 3 && clientId) {
+    try {
+      const res = await fetch('https://api.line.me/oauth2/v2.1/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ id_token: token, client_id: clientId })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.sub) {
+          const verified = {
+            userId: data.sub,
+            displayName: data.name || '',
+            picture: data.picture || '',
+            exp: data.exp || Math.floor(Date.now() / 1000) + 300
+          };
+          verifiedTokenCache.set(token, verified);
+          return verified;
+        }
+      }
+    } catch {}
+  }
+
+  // 方式 2：LIFF access_token -> 官方 /v2/profile（僅需 profile scope，直接驗證並取得真實身分）
+  try {
+    const res = await fetch('https://api.line.me/v2/profile', {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.userId) return null;
+    const verified = {
+      userId: data.userId,
+      displayName: data.displayName || '',
+      picture: data.pictureUrl || '',
+      exp: Math.floor(Date.now() / 1000) + 300
+    };
+    verifiedTokenCache.set(token, verified);
+    if (verifiedTokenCache.size > 200) verifiedTokenCache.clear();
+    return verified;
+  } catch {
+    return null;
+  }
+}
+
 module.exports = {
   verifySignature,
   replyMessage,
   pushMessage,
-  getMemberProfile
+  getMemberProfile,
+  verifyLiffIdToken
 };
