@@ -396,8 +396,17 @@ async function handleRequest(req, res) {
   const andonIdMatch = pathname.match(/^\/api\/andons\/(AD-\d+)$/i);
   if (andonIdMatch && req.method === 'PATCH') {
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
+    const existing = store.getAndon(andonIdMatch[1]);
+    if (!existing) return sendJson(res, 404, { ok: false, error: '找不到安燈項目' });
+    const access = await resolveApiAccess(existing.groupId);
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無操作權限' });
+    if (body.status === 'resolved' && !store.canCloseItem(access.member, existing)) {
+      return sendJson(res, 403, {
+        ok: false,
+        error: `僅限開單人【${store.getOpenerName(existing)}】（或管理員）才能將安燈 ${existing.id} 復歸結案`
+      });
+    }
     const updated = store.updateAndon(andonIdMatch[1], body);
-    if (!updated) return sendJson(res, 404, { ok: false, error: '找不到安燈項目' });
     return sendJson(res, 200, { ok: true, andon: updated, stats: store.getStats(updated.groupId) });
   }
 
@@ -431,8 +440,17 @@ async function handleRequest(req, res) {
   const cmIdMatch = pathname.match(/^\/api\/countermeasures\/(CM-\d+)$/i);
   if (cmIdMatch && req.method === 'PATCH') {
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
+    const existing = store.getCountermeasure(cmIdMatch[1]);
+    if (!existing) return sendJson(res, 404, { ok: false, error: '找不到改善對策項目' });
+    const access = await resolveApiAccess(existing.groupId);
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無操作權限' });
+    if (body.status === 'verified' && !store.canCloseItem(access.member, existing)) {
+      return sendJson(res, 403, {
+        ok: false,
+        error: `僅限開單人【${store.getOpenerName(existing)}】（或管理員）才能驗證結案（負責人請先改為「效果確認中」）`
+      });
+    }
     const updated = store.updateCountermeasure(cmIdMatch[1], body);
-    if (!updated) return sendJson(res, 404, { ok: false, error: '找不到改善對策項目' });
     return sendJson(res, 200, { ok: true, countermeasure: updated, stats: store.getStats(updated.groupId) });
   }
 
@@ -463,8 +481,17 @@ async function handleRequest(req, res) {
   const todoIdMatch = pathname.match(/^\/api\/todos\/(TD-\d+)$/i);
   if (todoIdMatch && req.method === 'PATCH') {
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
+    const existing = store.getTodo(todoIdMatch[1]);
+    if (!existing) return sendJson(res, 404, { ok: false, error: '找不到待辦事項' });
+    const access = await resolveApiAccess(existing.groupId);
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無操作權限' });
+    if (body.status === 'done' && !store.canCloseItem(access.member, existing)) {
+      return sendJson(res, 403, {
+        ok: false,
+        error: `僅限開單人【${store.getOpenerName(existing)}】（或管理員）才能結案，負責人請點「回報完成待驗收」`
+      });
+    }
     const updated = store.updateTodo(todoIdMatch[1], body);
-    if (!updated) return sendJson(res, 404, { ok: false, error: '找不到待辦事項' });
     return sendJson(res, 200, { ok: true, todo: updated, stats: store.getStats(updated.groupId) });
   }
 
