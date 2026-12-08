@@ -326,6 +326,14 @@ async function handleRequest(req, res) {
     return sendJson(res, result.ok ? 200 : 502, result);
   }
 
+  if (pathname === '/api/admin/import-snapshot' && req.method === 'POST') {
+    const raw = (await readRawBody(req)).toString('utf8') || '{}';
+    const ok = store.importSnapshot(raw);
+    if (!ok) return sendJson(res, 400, { ok: false, error: '無效的快照格式' });
+    const syncRes = await googleSheets.syncNow(store);
+    return sendJson(res, 200, { ok: true, restored: true, sync: syncRes, stats: store.getStats('ALL') });
+  }
+
   if (pathname === '/api/report/send' && req.method === 'POST') {
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
     const results = await scheduler.sendDailyReport({
