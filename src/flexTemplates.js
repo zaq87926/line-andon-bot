@@ -10,7 +10,8 @@ const STATUS_META = {
 const TODO_STATUS_META = {
   pending: { label: '⏳ 待辦', color: '#D97706' },
   in_progress: { label: '🔄 進行中', color: '#2563EB' },
-  done: { label: '✅ 已完成', color: '#059669' },
+  pending_review: { label: '👀 待開單人驗收', color: '#7C3AED' },
+  done: { label: '✅ 已結案', color: '#059669' },
   dismissed: { label: '🚫 非待辦（已排除）', color: '#64748B' }
 };
 
@@ -911,11 +912,11 @@ function buildTodoCard(todo, groupId) {
           {
             type: 'button',
             style: 'primary',
-            color: '#059669',
+            color: todo.status === 'pending_review' ? '#059669' : '#2563EB',
             height: 'sm',
             action: {
               type: 'postback',
-              label: '✅ 已回覆 / 完成',
+              label: todo.status === 'pending_review' ? '✅ 開單人確認結案' : '📤 回報完成 / 結案',
               data: `action=complete_todo&id=${todo.id}&groupId=${encodeURIComponent(groupId)}`
             }
           }
@@ -957,7 +958,13 @@ function buildTodoCard(todo, groupId) {
   }
 
   const headerBg =
-    todo.status === 'done' ? '#059669' : todo.status === 'dismissed' ? '#64748B' : '#2563EB';
+    todo.status === 'done'
+      ? '#059669'
+      : todo.status === 'pending_review'
+        ? '#7C3AED'
+        : todo.status === 'dismissed'
+          ? '#64748B'
+          : '#2563EB';
 
   const bodyRows = [
     kvRow('負責人', todo.assigneeName || '未指派'),

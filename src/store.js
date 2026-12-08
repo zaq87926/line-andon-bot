@@ -735,6 +735,34 @@ class DataStore {
     });
   }
 
+  canCloseItem(actor, item) {
+    if (!actor || !item) return false;
+    if (this.isCrossGroupAdmin(actor)) return true;
+
+    const actorIds = new Set(
+      [actor.userId, ...(Array.isArray(actor.userIds) ? actor.userIds : [])]
+        .filter(Boolean)
+        .map((s) => String(s).trim().toLowerCase())
+    );
+    const matchedMember = this.findMemberExact(actor);
+    if (matchedMember) {
+      actorIds.add(matchedMember.userId.toLowerCase());
+      for (const u of matchedMember.userIds || []) actorIds.add(String(u).toLowerCase());
+    }
+    const actorName = String(actor.displayName || matchedMember?.displayName || '').trim().toLowerCase();
+
+    const openerId = String(item.reporterId || item.creatorId || '').trim().toLowerCase();
+    const openerName = String(item.reporterName || item.creatorName || '').trim().toLowerCase();
+
+    if (openerId && actorIds.has(openerId)) return true;
+    if (openerName && actorName && openerName === actorName) return true;
+    return false;
+  }
+
+  getOpenerName(item) {
+    return item?.reporterName || item?.creatorName || '開單人';
+  }
+
   listMembers(groupId) {
     if (!groupId || groupId === 'ALL') return this.db.members;
     return this.db.members.filter((m) => this.getMemberGroupIds(m).includes(groupId));
@@ -1122,7 +1150,7 @@ class DataStore {
       })
       .map((t) => this.decorateTodo(t))
       .sort((a, b) => {
-        const rank = { pending: 0, in_progress: 1, done: 2, dismissed: 3 };
+        const rank = { pending: 0, in_progress: 1, pending_review: 2, done: 3, dismissed: 4 };
         if (rank[a.status] !== rank[b.status]) return rank[a.status] - rank[b.status];
         const pRank = { 緊急: 0, 高: 1, 一般: 2 };
         if ((pRank[a.priority] ?? 2) !== (pRank[b.priority] ?? 2)) {
@@ -1212,7 +1240,7 @@ class DataStore {
       item.assigneeName = m ? m.displayName : (patch.assigneeName || '未指派');
     }
 
-    if (patch.status && ['pending', 'in_progress', 'done', 'dismissed'].includes(patch.status)) {
+    if (patch.status && ['pending', 'in_progress', 'pending_review', 'done', 'dismissed'].includes(patch.status)) {
       item.status = patch.status;
       item.completedAt = patch.status === 'done' ? new Date().toISOString() : null;
     }
@@ -1317,7 +1345,8 @@ class DataStore {
     const byStation = Array.from(stationMap.values()).sort((a, b) => b.total - a.total);
 
     const pendingTodos = todos.filter((t) => t.status === 'pending');
-    const inProgressTodos = todos.filter((t) => t.status === 'in_progress');
+    const inProgressTodos = todos.filter((t) => t.status === 'in_progress' || t.status === 'pending_review');
+    const pendingReviewTodos = todos.filter((t) => t.status === 'pending_review');
     const doneTodos = todos.filter((t) => t.status === 'done');
     const completionRate = todos.length ? Math.round((doneTodos.length / todos.length) * 100) : 100;
 
@@ -1400,6 +1429,7 @@ class DataStore {
         total: todos.length,
         pending: pendingTodos.length,
         inProgress: inProgressTodos.length,
+        pendingReview: pendingReviewTodos.length,
         remaining: pendingTodos.length + inProgressTodos.length,
         done: doneTodos.length,
         completionRate
@@ -1501,7 +1531,7 @@ class DataStore {
   }
 
   exportTodosCsv(groupId) {
-    const statusLabel = { pending: '待辦', in_progress: '進行中', done: '已完成' };
+    const statusLabel = { pending: '待辦', in_progress: '進行中', pending_review: '待開單人驗收', done: '已完成' };
     const rows = [
       ['待辦單號', '待辦內容', '負責人', '優先級', '狀態', '預計回覆時間', '預計完成日', '回覆/結案備註', '關聯安燈', '建立人', '建立時間', '完成時間']
     ];

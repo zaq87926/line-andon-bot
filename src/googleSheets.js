@@ -75,7 +75,7 @@ function formatDateTime(iso) {
 
 function buildSheetTables(store) {
   const andonStatusLabel = { open: '🔴 亮燈中', in_progress: '🟡 處理中', resolved: '🟢 已復歸' };
-  const todoStatusLabel = { pending: '⏳ 待辦', in_progress: '🔄 進行中', done: '✅ 已完成' };
+  const todoStatusLabel = { pending: '⏳ 待辦', in_progress: '🔄 進行中', pending_review: '👀 待開單人驗收', done: '✅ 已結案' };
   const cmStatusLabel = { planned: '📋 已擬定', in_progress: '🔧 執行中', verifying: '🧪 效果確認中', verified: '✅ 已驗證結案' };
 
   const andons = store.listAndons({ groupId: 'ALL' });

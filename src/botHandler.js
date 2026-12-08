@@ -351,14 +351,27 @@ async function processSingleEvent(event, { simulated = false } = {}) {
 
     if (action === 'cm_status' && id) {
       const nextStatus = params.get('status') || 'in_progress';
-      const patch = { status: nextStatus };
-      if (nextStatus === 'verified') {
-        patch.effectivenessNote = `由 ${actor.displayName} 透過 LINE 確認效果並驗證結案`;
-      }
-      const updated = store.updateCountermeasure(id, patch);
-      if (!updated) {
+      const existingCm = store.getCountermeasure(id);
+      if (!existingCm) {
         return { actor, replies: [{ type: 'text', text: `找不到改善對策 ${id}` }], privatePush: null };
       }
+      if (nextStatus === 'verified' && !store.canCloseItem(actor, existingCm)) {
+        return {
+          actor,
+          replies: [
+            {
+              type: 'text',
+              text: `🔒 僅限開單人【${store.getOpenerName(existingCm)}】（或管理員）才能將改善對策 ${existingCm.id} 驗證結案！\n負責人請先推進至「🧪 效果確認中」待開單人驗收。`
+            }
+          ],
+          privatePush: null
+        };
+      }
+      const patch = { status: nextStatus };
+      if (nextStatus === 'verified') {
+        patch.effectivenessNote = `由開單人 ${actor.displayName} 透過 LINE 確認效果並驗證結案`;
+      }
+      const updated = store.updateCountermeasure(id, patch);
       const labelMap = {
         planned: '📋 已擬定',
         in_progress: '🔧 執行中',
@@ -401,15 +414,28 @@ async function processSingleEvent(event, { simulated = false } = {}) {
     }
 
     if (action === 'resolve_andon' && id) {
+      const existing = store.getAndon(id);
+      if (!existing) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${id}` }], privatePush: null };
+      if (!store.canCloseItem(actor, existing)) {
+        return {
+          actor,
+          replies: [
+            {
+              type: 'text',
+              text: `🔒 僅限開單人【${store.getOpenerName(existing)}】（或管理員）才能將安燈 ${existing.id} 復歸結案！`
+            }
+          ],
+          privatePush: null
+        };
+      }
       const updated = store.updateAndon(id, {
         status: 'resolved',
-        resolutionNote: `由 ${actor.displayName} 透過 LINE 標記復歸`
+        resolutionNote: `由開單人 ${actor.displayName} 透過 LINE 確認復歸結案`
       });
-      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${id}` }], privatePush: null };
       return {
         actor,
         replies: [
-          { type: 'text', text: `🟢 安燈 ${updated.id}（${updated.station}）已復歸結案！總耗時 ${updated.downtimeMinutes} 分鐘。別忘了追蹤後續改善對策！` },
+          { type: 'text', text: `🟢 開單人 ${actor.displayName} 已將安燈 ${updated.id}（${updated.station}）復歸結案！總耗時 ${updated.downtimeMinutes} 分鐘。` },
           flex.buildAndonCard(updated, targetGroupId)
         ],
         privatePush: null
@@ -482,8 +508,26 @@ async function processSingleEvent(event, { simulated = false } = {}) {
     }
 
     if (action === 'complete_todo' && id) {
+      const existing = store.getTodo(id);
+      if (!existing) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
+
+      // 僅限開單人（或跨群組管理員）才能正式結案；非開單人點擊自動轉為「待開單人驗收」
+      if (!store.canCloseItem(actor, existing)) {
+        const updated = store.updateTodo(id, { status: 'pending_review' });
+        return {
+          actor,
+          replies: [
+            {
+              type: 'text',
+              text: `📤 ${actor.displayName} 已回報完成待辦 ${updated.id}「${updated.title}」！\n🔒 系統已設為【僅限開單人結案】，狀態轉為「👀 待開單人驗收」，請開單人【${store.getOpenerName(updated)}】點擊下方按鈕確認結案。`
+            },
+            flex.buildTodoCard(updated, targetGroupId)
+          ],
+          privatePush: null
+        };
+      }
+
       const updated = store.updateTodo(id, { status: 'done' });
-      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
       const summary = store.getPersonalSummary({
         userId: actor.userId,
         displayName: actor.displayName,
@@ -494,7 +538,7 @@ async function processSingleEvent(event, { simulated = false } = {}) {
         replies: [
           {
             type: 'text',
-            text: `✅ ${actor.displayName} 已完成待辦 ${updated.id}「${updated.title}」！目前您還剩 ${summary.remainingTodos.length} 項待辦、${summary.activeCountermeasures.length} 項改善對策。`
+            text: `✅ 開單人 ${actor.displayName} 已確認結案待辦 ${updated.id}「${updated.title}」！目前您還剩 ${summary.remainingTodos.length} 項待辦、${summary.activeCountermeasures.length} 項改善對策。`
           }
         ],
         privatePush: null
@@ -751,18 +795,31 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       }
     }
 
-    // 驗證結案對策：/驗證 CM-001 驗證結果說明
+    // 驗證結案對策：/驗證 CM-001 驗證結果說明（限開單人或管理員）
     const verifyMatch = text.match(/^\/?(?:驗證|結案對策|verify)\s+(CM-\d+)(?:\s+(.+))?$/i);
     if (verifyMatch) {
+      const existingCm = store.getCountermeasure(verifyMatch[1]);
+      if (!existingCm) return { actor, replies: [{ type: 'text', text: `找不到對策單號 ${verifyMatch[1]}` }], privatePush: null };
+      if (!store.canCloseItem(actor, existingCm)) {
+        return {
+          actor,
+          replies: [
+            {
+              type: 'text',
+              text: `🔒 僅限開單人【${store.getOpenerName(existingCm)}】（或管理員）才能將對策 ${existingCm.id} 驗證結案！`
+            }
+          ],
+          privatePush: null
+        };
+      }
       const updated = store.updateCountermeasure(verifyMatch[1], {
         status: 'verified',
-        effectivenessNote: verifyMatch[2]?.trim() || `由 ${actor.displayName} 驗證確認有效結案`
+        effectivenessNote: verifyMatch[2]?.trim() || `由開單人 ${actor.displayName} 驗證確認有效結案`
       });
-      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到對策單號 ${verifyMatch[1]}` }], privatePush: null };
       return {
         actor,
         replies: [
-          { type: 'text', text: `✅ 改善對策 ${updated.id}（${updated.andonId}）已完成效果驗證結案！` },
+          { type: 'text', text: `✅ 開單人 ${actor.displayName} 已將改善對策 ${updated.id}（${updated.andonId}）驗證結案！` },
           flex.buildCountermeasureCard(updated, actor.groupId)
         ],
         privatePush: null
@@ -886,27 +943,58 @@ async function processSingleEvent(event, { simulated = false } = {}) {
 
     const resolveMatch = text.match(/^\/?(?:復歸|結案|解除)\s+(AD-\d+)(?:\s+(.+))?$/i);
     if (resolveMatch) {
+      const existing = store.getAndon(resolveMatch[1]);
+      if (!existing) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${resolveMatch[1]}` }], privatePush: null };
+      if (!store.canCloseItem(actor, existing)) {
+        return {
+          actor,
+          replies: [
+            {
+              type: 'text',
+              text: `🔒 僅限開單人【${store.getOpenerName(existing)}】（或管理員）才能將安燈 ${existing.id} 復歸結案！`
+            }
+          ],
+          privatePush: null
+        };
+      }
       const updated = store.updateAndon(resolveMatch[1], {
         status: 'resolved',
-        resolutionNote: resolveMatch[2] || `由 ${actor.displayName} 復歸結案`
+        resolutionNote: resolveMatch[2] || `由開單人 ${actor.displayName} 復歸結案`
       });
-      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${resolveMatch[1]}` }], privatePush: null };
       return { actor, replies: [flex.buildAndonCard(updated, actor.groupId)], privatePush: null };
     }
 
-    const doneMatch = text.match(/^\/?(?:完成|已回覆|done)\s+(TD-\d+)(?:\s+(.+))?$/i);
+    const doneMatch = text.match(/^\/?(?:完成|已回覆|結案|done)\s+(TD-\d+)(?:\s+(.+))?$/i);
     if (doneMatch) {
+      const existing = store.getTodo(doneMatch[1]);
+      if (!existing) return { actor, replies: [{ type: 'text', text: `找不到待辦單號 ${doneMatch[1]}` }], privatePush: null };
+      if (!store.canCloseItem(actor, existing)) {
+        const updated = store.updateTodo(doneMatch[1], {
+          status: 'pending_review',
+          ...(doneMatch[2] ? { replyNote: doneMatch[2].trim() } : {})
+        });
+        return {
+          actor,
+          replies: [
+            {
+              type: 'text',
+              text: `📤 ${actor.displayName} 已回報待辦 ${updated.id} 完成${updated.replyNote ? `（${updated.replyNote}）` : ''}！\n🔒 僅限開單人【${store.getOpenerName(updated)}】能結案，已轉為「👀 待開單人驗收」。`
+            },
+            flex.buildTodoCard(updated, actor.groupId)
+          ],
+          privatePush: null
+        };
+      }
       const updated = store.updateTodo(doneMatch[1], {
         status: 'done',
         ...(doneMatch[2] ? { replyNote: doneMatch[2].trim() } : {})
       });
-      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到待辦單號 ${doneMatch[1]}` }], privatePush: null };
       return {
         actor,
         replies: [
           {
             type: 'text',
-            text: `✅ 已完成待辦 ${updated.id}「${updated.title}」${updated.replyNote ? `\n💬 回覆紀錄：${updated.replyNote}` : ''}`
+            text: `✅ 開單人 ${actor.displayName} 已確認結案待辦 ${updated.id}「${updated.title}」${updated.replyNote ? `\n💬 回覆紀錄：${updated.replyNote}` : ''}`
           }
         ],
         privatePush: null
