@@ -772,9 +772,10 @@
         </div>
       </div>
 
-      <div class="user-pill" title="切換檢視成員（正式 LINE 環境自動登入本人）">
+      <div class="user-pill" id="userPill" title="目前登入成員">
         <div class="user-avatar" id="userAvatar" style="background:#3b82f6;">U</div>
         <select id="userSelect"></select>
+        <span id="userStaticName" style="display:none;font-size:12px;font-weight:700;color:#fff;padding-right:4px;"></span>
       </div>
     </div>
   </header>
@@ -1102,7 +1103,9 @@
       todoMemberFilter: 'all',
       todoStatusFilter: 'active',
       data: null,
-      inLineLiff: false
+      inLineLiff: false,
+      idToken: '',
+      liffId: ''
     };
 
     const OFFLINE_DEMO = {
@@ -1172,9 +1175,13 @@
     }
 
     async function api(path, options = {}) {
+      const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+      if (state.idToken) {
+        headers.Authorization = `Bearer ${state.idToken}`;
+      }
       const res = await fetch(`${API_BASE}${path}`, {
-        headers: { 'Content-Type': 'application/json' },
-        ...options
+        ...options,
+        headers
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || '請求失敗');
@@ -1185,18 +1192,19 @@
       if (isFileProtocol) return;
       try {
         const cfg = await api('/api/config');
+        state.liffId = cfg.liffId || '';
         if (cfg.liffId && window.liff) {
           await liff.init({ liffId: cfg.liffId });
           if (liff.isLoggedIn()) {
             const profile = await liff.getProfile();
             state.inLineLiff = true;
             state.userId = profile.userId;
+            state.idToken = liff.getIDToken() || liff.getAccessToken() || '';
             await api('/api/members', {
               method: 'POST',
               body: JSON.stringify({
                 userId: profile.userId,
-                displayName: profile.displayName,
-                groupId: state.groupId
+                displayName: profile.displayName
               })
             });
           } else if (liff.isInClient()) {
@@ -1204,7 +1212,15 @@
           }
         }
       } catch (err) {
-        console.warn('LIFF 降級為網頁預覽模式:', err.message);
+        console.warn('LIFF 初始化提示:', err.message);
+      }
+    }
+
+    function triggerLineLogin() {
+      if (window.liff && state.liffId) {
+        liff.login({ redirectUri: location.href });
+      } else {
+        showToast('請透過 LINE App 開啟 LIFF 連結以驗證身分');
       }
     }
 
@@ -1219,11 +1235,56 @@
           document.getElementById('fileProtocolBanner').style.display = 'flex';
         }
       }
+
+      // 正式環境未通過 LINE 登入驗證 → 顯示登入鎖定畫面（完全不顯示任何公司資料）
+      if (state.data?.authRequired) {
+        document.getElementById('userPill').style.display = 'none';
+        document.getElementById('modeSubtitle').textContent = '需要 LINE 身分驗證';
+        document.getElementById('groupBarWrap').innerHTML = '';
+        document.getElementById('appRoot').innerHTML = `
+          <div class="card" style="text-align:center;padding:36px 22px;max-width:460px;margin:28px auto;">
+            <div style="font-size:36px;margin-bottom:10px;">🔒</div>
+            <h2 style="font-size:18px;font-weight:800;margin-bottom:8px;">請先驗證 LINE 帳號身分</h2>
+            <p style="font-size:13px;color:var(--text-secondary);margin-bottom:18px;line-height:1.6;">
+              為保護公司各群組資料隱私，系統會驗證您的 LINE 真實身分，僅顯示您所屬群組的安燈、對策與待辦事項。
+            </p>
+            ${state.data.error ? `<div class="callout callout-slate" style="color:var(--red);margin-bottom:14px;">${esc(state.data.error)}</div>` : ''}
+            <button class="btn btn-green" style="background:var(--line-green);padding:11px 22px;font-size:14px;" onclick="triggerLineLogin()">
+              使用 LINE 帳號登入驗證
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      document.getElementById('userPill').style.display = 'flex';
       if (!state.userId && state.data.currentUser) state.userId = state.data.currentUser.userId;
       if (state.data.groupId) state.groupId = state.data.groupId;
       renderHeader();
       renderGroupBar();
       renderNavBadges();
+
+      // 單純加好友、從未在任何公司群組內驗證報到者 → 顯示安全隔離畫面，不外洩他群資料
+      if (state.data?.noGroupAccess) {
+        document.getElementById('appRoot').innerHTML = `
+          <div class="card" style="text-align:center;padding:34px 22px;max-width:480px;margin:20px auto;">
+            <div style="font-size:36px;margin-bottom:10px;">🛡️</div>
+            <h2 style="font-size:17px;font-weight:800;margin-bottom:8px;">尚未綁定所屬公司群組</h2>
+            <p style="font-size:13px;color:var(--text-secondary);line-height:1.7;margin-bottom:12px;">
+              您好 <b>${esc(state.data.currentUser?.displayName || '')}</b>！<br/>
+              您目前僅為 1 對 1 好友身分，尚未在任何公司 LINE 群組內發言或點擊群組看板，因此系統已自動隔離所有群組資料。
+            </p>
+            <div class="callout callout-slate" style="text-align:left;font-size:12.5px;">
+              <b>如何開通本群組檢視權限？</b><br/>
+              1. 請回到您所屬的 LINE 群組（例如品保主管群或 QCC 群）<br/>
+              2. 在群組內發一則訊息或點擊置頂看板按鈕<br/>
+              3. 系統自動確認您的群組身分後，重新點開 LIFF 即可檢視<b>該群組專屬資料</b>！
+            </div>
+          </div>
+        `;
+        return;
+      }
+
       renderActiveTab();
       populateModalSelects();
     }
@@ -1231,7 +1292,16 @@
     function renderGroupBar() {
       const wrap = document.getElementById('groupBarWrap');
       if (!state.data) return;
-      const { isCrossGroupAdmin, groups = [], currentGroup, groupId } = state.data;
+      const { isCrossGroupAdmin, groups = [], currentGroup, groupId, noGroupAccess } = state.data;
+      if (noGroupAccess) {
+        wrap.innerHTML = `
+          <div class="group-bar">
+            <span class="badge badge-red">🔒 未驗證群組身分</span>
+            <span style="font-size:11.5px;color:var(--text-muted);">單獨加好友無權查看任何群組內容</span>
+          </div>
+        `;
+        return;
+      }
       if (isCrossGroupAdmin) {
         wrap.innerHTML = `
           <div class="group-bar admin">
@@ -1243,6 +1313,17 @@
               </select>
             </div>
             <button class="btn btn-ghost btn-xs" onclick="openAdminModal()">管理權限名單</button>
+          </div>
+        `;
+      } else if (groups.length > 1) {
+        wrap.innerHTML = `
+          <div class="group-bar">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="badge badge-slate">🔒 僅限您已加入的群組</span>
+              <select class="group-select" onchange="switchGroup(this.value)">
+                ${groups.map((g) => `<option value="${esc(g.groupId)}" ${g.groupId === groupId ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}
+              </select>
+            </div>
           </div>
         `;
       } else {
@@ -1302,11 +1383,19 @@
     function renderHeader() {
       const { members, currentUser, config } = state.data;
       const sel = document.getElementById('userSelect');
-      sel.innerHTML = members
-        .map((m) => `<option value="${esc(m.userId)}" ${m.userId === currentUser?.userId ? 'selected' : ''}>${esc(m.displayName)} · ${esc(m.role)}</option>`)
-        .join('');
-      // 正式 LINE LIFF 內登入本人帳號後，鎖定無法切換成別人（防止一般成員切換成管理員偷看他群）
-      sel.disabled = state.inLineLiff;
+      const staticName = document.getElementById('userStaticName');
+      const lockIdentity = Boolean(state.inLineLiff || config.requireLineAuth);
+      if (lockIdentity) {
+        sel.style.display = 'none';
+        staticName.style.display = 'inline';
+        staticName.textContent = `${currentUser?.displayName || ''}`;
+      } else {
+        sel.style.display = 'inline';
+        staticName.style.display = 'none';
+        sel.innerHTML = members
+          .map((m) => `<option value="${esc(m.userId)}" ${m.userId === currentUser?.userId ? 'selected' : ''}>${esc(m.displayName)} · ${esc(m.role)}</option>`)
+          .join('');
+      }
 
       const av = document.getElementById('userAvatar');
       av.textContent = (currentUser?.displayName || 'U').slice(0, 1);
@@ -1808,9 +1897,9 @@
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="btn btn-teal btn-sm" onclick="syncSheets()">立即同步試算表</button>
-            <a class="btn btn-ghost btn-sm" href="${API_BASE}/api/export/andons.csv?groupId=${encodeURIComponent(state.groupId)}">安燈 CSV</a>
-            <a class="btn btn-ghost btn-sm" href="${API_BASE}/api/export/countermeasures.csv?groupId=${encodeURIComponent(state.groupId)}">對策 CSV</a>
-            <a class="btn btn-ghost btn-sm" href="${API_BASE}/api/export/todos.csv?groupId=${encodeURIComponent(state.groupId)}">待辦 CSV</a>
+            <a class="btn btn-ghost btn-sm" href="${API_BASE}/api/export/andons.csv?groupId=${encodeURIComponent(state.groupId)}${state.idToken ? `&idToken=${encodeURIComponent(state.idToken)}` : ''}">安燈 CSV</a>
+            <a class="btn btn-ghost btn-sm" href="${API_BASE}/api/export/countermeasures.csv?groupId=${encodeURIComponent(state.groupId)}${state.idToken ? `&idToken=${encodeURIComponent(state.idToken)}` : ''}">對策 CSV</a>
+            <a class="btn btn-ghost btn-sm" href="${API_BASE}/api/export/todos.csv?groupId=${encodeURIComponent(state.groupId)}${state.idToken ? `&idToken=${encodeURIComponent(state.idToken)}` : ''}">待辦 CSV</a>
           </div>
         </div>
 
