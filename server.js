@@ -148,29 +148,54 @@ async function handleRequest(req, res) {
     return sendJson(res, 200, { ok: true, status: 'healthy', timestamp: new Date().toISOString() });
   }
 
-  // ===== 3. 資料讀取 API (LIFF & 模擬器共用) =====
+  // ===== 3. 資料讀取 API (LIFF & 模擬器共用，強制驗證跨群組查看權限) =====
   if (pathname === '/api/bootstrap' && req.method === 'GET') {
-    const groupId = parsedUrl.searchParams.get('groupId') || DEFAULT_GROUP_ID;
+    const requestedGroupId = parsedUrl.searchParams.get('groupId') || '';
     const userId = parsedUrl.searchParams.get('userId') || '';
     const displayName = parsedUrl.searchParams.get('displayName') || '';
-    const members = store.listMembers(groupId);
-    const activeMember = store.findMember(userId) || store.findMember(displayName) || members[0];
+    const allMembers = store.listMembers('ALL');
+    const activeMember = store.findMember(userId) || store.findMember(displayName) || allMembers[0];
+    const isAdmin = store.isCrossGroupAdmin({
+      userId: userId || activeMember?.userId,
+      displayName: displayName || activeMember?.displayName
+    });
+
+    const fallbackGroup = store.db.groups[0]?.groupId || DEFAULT_GROUP_ID;
+    let effectiveGroupId = requestedGroupId || activeMember?.groupId || fallbackGroup;
+    // 嚴格群組隔離：非跨群組管理員不得查詢 ALL（若未帶特定群組則鎖定在其所屬群組）
+    if (!isAdmin && effectiveGroupId === 'ALL') {
+      effectiveGroupId = activeMember?.groupId && activeMember.groupId !== 'ALL' ? activeMember.groupId : fallbackGroup;
+    }
+
+    const visibleGroups = isAdmin
+      ? store.db.groups
+      : store.db.groups.filter((g) => g.groupId === effectiveGroupId);
+    const currentGroup = store.db.groups.find((g) => g.groupId === effectiveGroupId) || {
+      groupId: effectiveGroupId,
+      name: effectiveGroupId === 'ALL' ? '全部群組（跨群組總覽）' : effectiveGroupId
+    };
+
+    const members = isAdmin ? allMembers : store.listMembers(effectiveGroupId);
+
     return sendJson(res, 200, {
       ok: true,
-      groupId,
-      groups: store.db.groups,
+      groupId: effectiveGroupId,
+      currentGroup,
+      isCrossGroupAdmin: isAdmin,
+      crossGroupAdmins: isAdmin ? store.getCrossGroupAdmins() : [],
+      groups: visibleGroups,
       members,
       currentUser: activeMember,
       personal: store.getPersonalSummary({
         userId: activeMember?.userId,
         displayName: activeMember?.displayName,
-        groupId
+        groupId: effectiveGroupId
       }),
-      andons: store.listAndons({ groupId }),
-      dismissedAndons: store.listAndons({ groupId, status: 'dismissed' }),
-      countermeasures: store.listCountermeasures({ groupId }),
-      todos: store.listTodos({ groupId }),
-      stats: store.getStats(groupId),
+      andons: store.listAndons({ groupId: effectiveGroupId }),
+      dismissedAndons: store.listAndons({ groupId: effectiveGroupId, status: 'dismissed' }),
+      countermeasures: store.listCountermeasures({ groupId: effectiveGroupId }),
+      todos: store.listTodos({ groupId: effectiveGroupId }),
+      stats: store.getStats(effectiveGroupId),
       detectionRules: store.getDetectionRules(),
       privateInbox: store.listSimulatedPrivate(activeMember?.userId),
       categories: ANDON_CATEGORIES,
@@ -183,6 +208,13 @@ async function handleRequest(req, res) {
         sheetsMode: config.getSheetsMode()
       }
     });
+  }
+
+  if (pathname === '/api/admin/cross-group-admins' && req.method === 'PATCH') {
+    const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
+    if (body.add) store.addCrossGroupAdmin(body.add);
+    if (body.remove) store.removeCrossGroupAdmin(body.remove);
+    return sendJson(res, 200, { ok: true, crossGroupAdmins: store.getCrossGroupAdmins() });
   }
 
   if (pathname === '/api/stats' && req.method === 'GET') {
