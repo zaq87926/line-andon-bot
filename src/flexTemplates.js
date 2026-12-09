@@ -69,6 +69,129 @@ function kvRow(k, v) {
  */
 function buildDashboardCard(stats, groupId) {
   const liffMyUrl = config.getLiffUrl({ tab: 'my', groupId });
+  const liffStatsUrl = config.getLiffUrl({ tab: 'stats', groupId });
+
+  // 純待辦模式（ENABLE_ANDON = false）
+  if (!config.ENABLE_ANDON) {
+    const reviewCnt = stats.todo.pendingReview || 0;
+    return makeFlex(
+      `📋 群組待辦看板｜未完成 ${stats.todo.remaining}・待驗收 ${reviewCnt}・完成率 ${stats.todo.completionRate}%`,
+      {
+        type: 'bubble',
+        size: 'mega',
+        header: {
+          type: 'box',
+          layout: 'vertical',
+          backgroundColor: '#0F172A',
+          paddingAll: '16px',
+          contents: [
+            { type: 'text', text: '📋 群組待辦 & 交辦管理中心', color: '#FFFFFF', weight: 'bold', size: 'md' },
+            {
+              type: 'text',
+              text: '點下方按鈕查看個人剩餘待辦（僅開單人可確認結案），建議設為群組公告',
+              color: '#94A3B8',
+              size: 'xs',
+              wrap: true,
+              margin: 'xs'
+            }
+          ]
+        },
+        body: {
+          type: 'box',
+          layout: 'vertical',
+          spacing: 'sm',
+          paddingAll: '16px',
+          contents: [
+            {
+              type: 'box',
+              layout: 'horizontal',
+              spacing: 'sm',
+              contents: [
+                metricBox('📋 剩餘待辦', String(stats.todo.remaining), '#2563EB', '#EFF6FF'),
+                metricBox('👀 待開單驗收', String(reviewCnt), '#7C3AED', '#F5F3FF'),
+                metricBox('✅ 已結案', String(stats.todo.done), '#059669', '#ECFDF5')
+              ]
+            },
+            {
+              type: 'text',
+              text: `全組待辦完成率：${stats.todo.completionRate}%（共 ${stats.todo.total} 件）`,
+              size: 'xs',
+              color: '#059669',
+              weight: 'bold',
+              align: 'end'
+            },
+            { type: 'separator' },
+            {
+              type: 'text',
+              text: '💡 直接打「@姓名 事項，預計何時回覆」即自動建待辦；誤判回「非待辦」',
+              size: 'xxs',
+              color: '#64748B',
+              wrap: true
+            }
+          ]
+        },
+        footer: {
+          type: 'box',
+          layout: 'vertical',
+          spacing: 'sm',
+          paddingAll: '14px',
+          contents: [
+            {
+              type: 'button',
+              style: 'primary',
+              color: '#2563EB',
+              height: 'sm',
+              action: {
+                type: 'postback',
+                label: '👤 查看我的剩餘待辦',
+                data: `action=my_todos&groupId=${encodeURIComponent(groupId)}`,
+                displayText: '👤 查看我的待辦'
+              }
+            },
+            {
+              type: 'button',
+              style: 'primary',
+              color: '#0F766E',
+              height: 'sm',
+              action: {
+                type: 'uri',
+                label: '📱 開啟 LIFF 待辦看板（不洗版）',
+                uri: liffMyUrl
+              }
+            },
+            {
+              type: 'box',
+              layout: 'horizontal',
+              spacing: 'sm',
+              contents: [
+                {
+                  type: 'button',
+                  style: 'secondary',
+                  height: 'sm',
+                  action: {
+                    type: 'postback',
+                    label: '📊 待辦統計',
+                    data: `action=stats&groupId=${encodeURIComponent(groupId)}`
+                  }
+                },
+                {
+                  type: 'button',
+                  style: 'secondary',
+                  height: 'sm',
+                  action: {
+                    type: 'postback',
+                    label: '📖 指令教學',
+                    data: `action=help&groupId=${encodeURIComponent(groupId)}`
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    );
+  }
+
   const liffCapaUrl = config.getLiffUrl({ tab: 'capa', groupId });
   const cm = stats.countermeasure || { active: 0, overdue: 0, closureRate: 100 };
 
@@ -255,22 +378,30 @@ function buildDashboardCard(stats, groupId) {
 function buildPersonalTodoCard(summary, groupId) {
   const { member, remainingTodos, doneCount, activeAndons, activeCountermeasures = [] } = summary;
   const liffUrl = config.getLiffUrl({ tab: 'my', groupId, userId: member.userId || '' });
+  const showAndon = config.ENABLE_ANDON;
+  const reviewCnt = remainingTodos.filter((t) => t.status === 'pending_review').length;
 
   const bodyItems = [
     {
       type: 'box',
       layout: 'horizontal',
       spacing: 'sm',
-      contents: [
-        metricBox('剩餘待辦', String(remainingTodos.length), '#2563EB', '#EFF6FF'),
-        metricBox('負責安燈', String(activeAndons.length), '#DC2626', '#FEF2F2'),
-        metricBox('待追蹤對策', String(activeCountermeasures.length), '#7C3AED', '#F5F3FF'),
-        metricBox('已完成', String(doneCount), '#059669', '#ECFDF5')
-      ]
+      contents: showAndon
+        ? [
+            metricBox('剩餘待辦', String(remainingTodos.length), '#2563EB', '#EFF6FF'),
+            metricBox('負責安燈', String(activeAndons.length), '#DC2626', '#FEF2F2'),
+            metricBox('待追蹤對策', String(activeCountermeasures.length), '#7C3AED', '#F5F3FF'),
+            metricBox('已完成', String(doneCount), '#059669', '#ECFDF5')
+          ]
+        : [
+            metricBox('剩餘待辦', String(remainingTodos.length), '#2563EB', '#EFF6FF'),
+            metricBox('待開單驗收', String(reviewCnt), '#7C3AED', '#F5F3FF'),
+            metricBox('已結案', String(doneCount), '#059669', '#ECFDF5')
+          ]
     }
   ];
 
-  if (activeAndons.length > 0) {
+  if (showAndon && activeAndons.length > 0) {
     bodyItems.push({ type: 'separator', margin: 'md' });
     bodyItems.push({
       type: 'text',
@@ -324,7 +455,7 @@ function buildPersonalTodoCard(summary, groupId) {
     }
   }
 
-  if (activeCountermeasures.length > 0) {
+  if (showAndon && activeCountermeasures.length > 0) {
     bodyItems.push({ type: 'separator', margin: 'md' });
     bodyItems.push({
       type: 'text',
@@ -457,7 +588,9 @@ function buildPersonalTodoCard(summary, groupId) {
   }
 
   return makeFlex(
-    `👤 ${member.displayName}：尚有 ${remainingTodos.length} 項待辦、${activeCountermeasures.length} 項改善對策、${activeAndons.length} 項安燈`,
+    showAndon
+      ? `👤 ${member.displayName}：尚有 ${remainingTodos.length} 項待辦、${activeCountermeasures.length} 項改善對策、${activeAndons.length} 項安燈`
+      : `👤 ${member.displayName} 的待辦清單：尚有 ${remainingTodos.length} 項未完成`,
     {
       type: 'bubble',
       size: 'mega',
@@ -467,8 +600,8 @@ function buildPersonalTodoCard(summary, groupId) {
         backgroundColor: '#1E3A8A',
         paddingAll: '14px',
         contents: [
-          { type: 'text', text: `👤 ${member.displayName} 的待辦 & 改善對策`, color: '#FFFFFF', weight: 'bold', size: 'md' },
-          { type: 'text', text: `${member.role || '產線成員'}｜點按鈕可直接推進進度或銷案`, color: '#BFDBFE', size: 'xs' }
+          { type: 'text', text: showAndon ? `👤 ${member.displayName} 的待辦 & 改善對策` : `👤 ${member.displayName} 的待辦清單`, color: '#FFFFFF', weight: 'bold', size: 'md' },
+          { type: 'text', text: `${member.role || '群組成員'}｜點按鈕回報完成（由開單人確認結案）`, color: '#BFDBFE', size: 'xs' }
         ]
       },
       body: {
@@ -490,7 +623,7 @@ function buildPersonalTodoCard(summary, groupId) {
             height: 'sm',
             action: {
               type: 'uri',
-              label: '📱 開啟 LIFF 完整待辦與對策看板',
+              label: showAndon ? '📱 開啟 LIFF 完整待辦與對策看板' : '📱 開啟 LIFF 待辦看板',
               uri: liffUrl
             }
           }
@@ -1014,6 +1147,83 @@ function buildTodoCard(todo, groupId) {
  */
 function buildStatsCard(stats, groupId) {
   const liffUrl = config.getLiffUrl({ tab: 'stats', groupId });
+  if (!config.ENABLE_ANDON) {
+    const memberRows = stats.byMember.slice(0, 8).map((m) => ({
+      type: 'box',
+      layout: 'horizontal',
+      justifyContent: 'space-between',
+      contents: [
+        { type: 'text', text: m.displayName, size: 'xs', color: '#334155', flex: 4 },
+        {
+          type: 'text',
+          text: `未完成 ${m.remainingTodos}｜已結案 ${m.doneTodos}`,
+          size: 'xs',
+          color: m.remainingTodos > 0 ? '#1D4ED8' : '#059669',
+          weight: 'bold',
+          align: 'end',
+          flex: 4
+        }
+      ]
+    }));
+    return makeFlex(
+      `📊 待辦統計：未完成 ${stats.todo.remaining}｜已結案 ${stats.todo.done}（完成率 ${stats.todo.completionRate}%）`,
+      {
+        type: 'bubble',
+        size: 'mega',
+        header: {
+          type: 'box',
+          layout: 'vertical',
+          backgroundColor: '#0F766E',
+          paddingAll: '14px',
+          contents: [
+            { type: 'text', text: '📊 群組待辦即時統計', color: '#FFFFFF', weight: 'bold', size: 'md' },
+            {
+              type: 'text',
+              text: `未完成 ${stats.todo.remaining} 件（待驗收 ${stats.todo.pendingReview || 0}）｜完成率 ${stats.todo.completionRate}%`,
+              color: '#CCFBF1',
+              size: 'xs',
+              wrap: true
+            }
+          ]
+        },
+        body: {
+          type: 'box',
+          layout: 'vertical',
+          spacing: 'sm',
+          paddingAll: '14px',
+          contents: [
+            { type: 'text', text: '👥 各成員待辦件數統計', size: 'xs', weight: 'bold', color: '#0F172A' },
+            ...memberRows
+          ]
+        },
+        footer: {
+          type: 'box',
+          layout: 'vertical',
+          spacing: 'xs',
+          paddingAll: '12px',
+          contents: [
+            {
+              type: 'button',
+              style: 'primary',
+              color: '#0F766E',
+              height: 'sm',
+              action: { type: 'uri', label: '📈 開啟 LIFF 統計 & 匯出 Excel', uri: liffUrl }
+            },
+            {
+              type: 'button',
+              style: 'secondary',
+              height: 'sm',
+              action: {
+                type: 'postback',
+                label: '👤 查看我的剩餘待辦',
+                data: `action=my_todos&groupId=${encodeURIComponent(groupId)}`
+              }
+            }
+          ]
+        }
+      }
+    );
+  }
   const cm = stats.countermeasure || { total: 0, planned: 0, inProgress: 0, verifying: 0, verified: 0, overdue: 0, closureRate: 100 };
 
   const catRows = stats.byCategory.map((c) => ({
@@ -1134,6 +1344,7 @@ function buildStatsCard(stats, groupId) {
 function buildDailyDigestCard(stats, { overdueCms = [], dueTodos = [], openAndons = [] }, groupId) {
   const todayStr = new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' });
   const liffUrl = config.getLiffUrl({ tab: 'my', groupId });
+  const showAndon = config.ENABLE_ANDON;
   const cm = stats.countermeasure || { active: 0, overdue: 0 };
 
   const bodyContents = [
@@ -1141,15 +1352,21 @@ function buildDailyDigestCard(stats, { overdueCms = [], dueTodos = [], openAndon
       type: 'box',
       layout: 'horizontal',
       spacing: 'sm',
-      contents: [
-        metricBox('🚨 未結安燈', String(stats.andon.active), '#DC2626', '#FEF2F2'),
-        metricBox('⚠️ 逾期對策', String(cm.overdue), cm.overdue ? '#DC2626' : '#059669', cm.overdue ? '#FEF2F2' : '#ECFDF5'),
-        metricBox('📋 剩餘待辦', String(stats.todo.remaining), '#2563EB', '#EFF6FF')
-      ]
+      contents: showAndon
+        ? [
+            metricBox('🚨 未結安燈', String(stats.andon.active), '#DC2626', '#FEF2F2'),
+            metricBox('⚠️ 逾期對策', String(cm.overdue), cm.overdue ? '#DC2626' : '#059669', cm.overdue ? '#FEF2F2' : '#ECFDF5'),
+            metricBox('📋 剩餘待辦', String(stats.todo.remaining), '#2563EB', '#EFF6FF')
+          ]
+        : [
+            metricBox('📋 剩餘待辦', String(stats.todo.remaining), '#2563EB', '#EFF6FF'),
+            metricBox('👀 待驗收', String(stats.todo.pendingReview || 0), '#7C3AED', '#F5F3FF'),
+            metricBox('⏰ 今日/逾期', String(dueTodos.length), dueTodos.length ? '#DC2626' : '#059669', dueTodos.length ? '#FEF2F2' : '#ECFDF5')
+          ]
     }
   ];
 
-  if (openAndons.length > 0) {
+  if (showAndon && openAndons.length > 0) {
     bodyContents.push({ type: 'separator', margin: 'md' });
     bodyContents.push({
       type: 'text',
@@ -1170,7 +1387,7 @@ function buildDailyDigestCard(stats, { overdueCms = [], dueTodos = [], openAndon
     }
   }
 
-  if (overdueCms.length > 0) {
+  if (showAndon && overdueCms.length > 0) {
     bodyContents.push({ type: 'separator', margin: 'md' });
     bodyContents.push({
       type: 'text',
@@ -1212,10 +1429,12 @@ function buildDailyDigestCard(stats, { overdueCms = [], dueTodos = [], openAndon
     }
   }
 
-  if (!openAndons.length && !overdueCms.length && !dueTodos.length) {
+  if ((!showAndon || (!openAndons.length && !overdueCms.length)) && !dueTodos.length) {
     bodyContents.push({
       type: 'text',
-      text: '🎉 產線全線綠燈，且目前無逾期對策與今日到期未回覆事項！',
+      text: showAndon
+        ? '🎉 產線全線綠燈，且目前無逾期對策與今日到期未回覆事項！'
+        : '🎉 目前沒有逾期或今日到期未回覆的待辦事項！',
       size: 'sm',
       color: '#059669',
       margin: 'md',
@@ -1224,7 +1443,9 @@ function buildDailyDigestCard(stats, { overdueCms = [], dueTodos = [], openAndon
   }
 
   return makeFlex(
-    `🌅 ${todayStr} 產線早會晨報｜未結安燈 ${stats.andon.active}・逾期對策 ${cm.overdue}・待辦 ${stats.todo.remaining}`,
+    showAndon
+      ? `🌅 ${todayStr} 產線早會晨報｜未結安燈 ${stats.andon.active}・逾期對策 ${cm.overdue}・待辦 ${stats.todo.remaining}`
+      : `🌅 ${todayStr} 群組待辦晨報｜未完成 ${stats.todo.remaining}・今日/逾期 ${dueTodos.length}`,
     {
       type: 'bubble',
       size: 'mega',
@@ -1234,8 +1455,8 @@ function buildDailyDigestCard(stats, { overdueCms = [], dueTodos = [], openAndon
         backgroundColor: '#0F172A',
         paddingAll: '14px',
         contents: [
-          { type: 'text', text: `🌅 ${todayStr} 產線早會晨報`, color: '#FFFFFF', weight: 'bold', size: 'md' },
-          { type: 'text', text: '自動彙整未結案安燈、逾期對策與今日應回覆交辦', color: '#94A3B8', size: 'xs' }
+          { type: 'text', text: showAndon ? `🌅 ${todayStr} 產線早會晨報` : `🌅 ${todayStr} 群組待辦晨報`, color: '#FFFFFF', weight: 'bold', size: 'md' },
+          { type: 'text', text: showAndon ? '自動彙整未結案安燈、逾期對策與今日應回覆交辦' : '自動彙整今日到期、逾期未回覆與待開單人驗收事項', color: '#94A3B8', size: 'xs' }
         ]
       },
       body: {
@@ -1258,7 +1479,7 @@ function buildDailyDigestCard(stats, { overdueCms = [], dueTodos = [], openAndon
             height: 'sm',
             action: {
               type: 'postback',
-              label: '👤 查看我的待辦與對策',
+              label: showAndon ? '👤 查看我的待辦與對策' : '👤 查看我的剩餘待辦',
               data: `action=my_todos&groupId=${encodeURIComponent(groupId)}`
             }
           },
@@ -1269,7 +1490,7 @@ function buildDailyDigestCard(stats, { overdueCms = [], dueTodos = [], openAndon
             height: 'sm',
             action: {
               type: 'uri',
-              label: '📱 開啟 LIFF 完整看板',
+              label: showAndon ? '📱 開啟 LIFF 完整看板' : '📱 開啟 LIFF 待辦看板',
               uri: liffUrl
             }
           }
@@ -1283,7 +1504,27 @@ function buildDailyDigestCard(stats, { overdueCms = [], dueTodos = [], openAndon
  * 8. 操作指令說明卡
  */
 function buildHelpCard(groupId) {
-  return makeFlex('📖 產線安燈機器人指令說明', {
+  const rows = config.ENABLE_ANDON
+    ? [
+        helpRow('🤖 自然語句自動開安燈', '含「異常 / SOP1 / 無法裝配 / 掉漆 / 請協助處理」即自動建安燈（誤判回「非安燈」）'),
+        helpRow('📋 非安燈交辦自動建待辦', '直接打「@王大明 確認報價單，預計明天15:00回覆」即自動指派待辦（誤判回「非待辦」）'),
+        helpRow('/加關鍵字 關鍵字 ｜ /關鍵字', '自訂自動偵測安燈的異常關鍵字清單'),
+        helpRow('看板 / 我的待辦', '呼叫置頂總覽卡、查看自己剩餘待辦與改善對策'),
+        helpRow('/安燈 站別 類別 說明 @人', '手動通報，例：/安燈 SMT-A線 設備 吸嘴卡料 @王大明'),
+        helpRow('/真因 AD-001 ｜ /對策 AD-001 永久 內容 @人', '記錄真因並建立改善對策追蹤（/驗證 CM-001 結果結案）'),
+        helpRow('對策追蹤 / 統計 / 安燈列表', '檢視未結案改善對策、類別統計與未復歸安燈'),
+        helpRow('/待辦 @人 內容 期限 ｜ /完成 TD-001', '指派與結案待辦事項（僅開單人可結案）')
+      ]
+    : [
+        helpRow('📋 自然語句自動建待辦', '直接打「@姓名 事項，預計明天15:00回覆」（支援同時 @多人）'),
+        helpRow('🚫 非待辦 / 取消待辦', '若誤判為待辦，回覆「非待辦」或點卡片按鈕立即移除不統計'),
+        helpRow('👤 我的待辦 / 看板', '查看自己剩餘待辦、呼叫群組置頂總覽卡'),
+        helpRow('✅ /完成 TD-001 [回覆說明]', '負責人回報會轉「待開單人驗收」；原開單人點按即正式結案'),
+        helpRow('📊 統計 / 晨報', '檢視本群組各成員待辦統計與今日到期/逾期清單'),
+        helpRow('👑 /管理員 / /綁定群組（僅管理員）', '設定跨群組管理員名單或綁定舊群組資料')
+      ];
+
+  return makeFlex('📖 群組待辦機器人指令說明', {
     type: 'bubble',
     size: 'mega',
     header: {
@@ -1300,16 +1541,7 @@ function buildHelpCard(groupId) {
       layout: 'vertical',
       spacing: 'sm',
       paddingAll: '14px',
-      contents: [
-        helpRow('🤖 自然語句自動開安燈', '含「異常 / SOP1 / 無法裝配 / 掉漆 / 請協助處理」即自動建安燈（誤判回「非安燈」）'),
-        helpRow('📋 非安燈交辦自動建待辦', '直接打「@王大明 確認報價單，預計明天15:00回覆」即自動指派待辦（誤判回「非待辦」）'),
-        helpRow('/加關鍵字 關鍵字 ｜ /關鍵字', '自訂自動偵測安燈的異常關鍵字清單'),
-        helpRow('看板 / 我的待辦', '呼叫置頂總覽卡、查看自己剩餘待辦與改善對策'),
-        helpRow('/安燈 站別 類別 說明 @人', '手動通報，例：/安燈 SMT-A線 設備 吸嘴卡料 @王大明'),
-        helpRow('/真因 AD-001 ｜ /對策 AD-001 永久 內容 @人', '記錄真因並建立改善對策追蹤（/驗證 CM-001 結果結案）'),
-        helpRow('對策追蹤 / 統計 / 安燈列表', '檢視未結案改善對策、類別統計與未復歸安燈'),
-        helpRow('/待辦 @人 內容 期限 ｜ /完成 TD-001', '指派與完成待辦事項')
-      ]
+      contents: rows
     },
     footer: {
       type: 'box',
@@ -1323,7 +1555,7 @@ function buildHelpCard(groupId) {
           height: 'sm',
           action: {
             type: 'postback',
-            label: '🏭 呼叫置頂總覽看板卡',
+            label: '📋 呼叫置頂總覽看板卡',
             data: `action=dashboard&groupId=${encodeURIComponent(groupId)}`
           }
         }

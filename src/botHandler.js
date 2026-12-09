@@ -193,7 +193,9 @@ async function deliverPersonalTodos(actor, { simulated = false, forceGroupReply 
     actor.sourceType !== 'user' &&
     config.PREFER_PRIVATE_TODO_PUSH;
 
-  const brief = `剩餘 ${summary.remainingTodos.length} 項待辦、${summary.activeCountermeasures.length} 項改善對策、${summary.activeAndons.length} 項安燈`;
+  const brief = config.ENABLE_ANDON
+    ? `剩餘 ${summary.remainingTodos.length} 項待辦、${summary.activeCountermeasures.length} 項改善對策、${summary.activeAndons.length} 項安燈`
+    : `尚有 ${summary.remainingTodos.length} 項未完成待辦`;
 
   if (shouldTryPrivate) {
     if (simulated) {
@@ -240,8 +242,8 @@ async function processSingleEvent(event, { simulated = false } = {}) {
         {
           type: 'text',
           text:
-            `👋 ${actor.displayName} 您好，歡迎加入「產線安燈小幫手」！\n\n` +
-            `🔒 為保護各群組資料隱私，單獨加好友無法查看其他群組的安燈、對策或待辦。\n` +
+            `👋 ${actor.displayName} 您好，歡迎加入「${config.ENABLE_ANDON ? '產線安燈小幫手' : '群組待辦小幫手'}」！\n\n` +
+            `🔒 為保護各群組資料隱私，單獨加好友無法查看其他群組的待辦與紀錄。\n` +
             `• 請直接回到您所屬的 LINE 群組內點擊看板或發言即可使用\n` +
             `• 只有在您所屬的群組發言/報到過後，系統才會開放該群組給您查閱`
         }
@@ -289,7 +291,9 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       replies: [
         {
           type: 'text',
-          text: '👋 大家好！我是「產線安燈・改善對策 & 待辦小幫手」。建議將下方總覽卡片【設為公告（置頂）】，成員點按鈕就能隨時查看個人剩餘待辦、追蹤改善對策與統計！'
+          text: config.ENABLE_ANDON
+            ? '👋 大家好！我是「產線安燈・改善對策 & 待辦小幫手」。建議將下方總覽卡片【設為公告（置頂）】，成員點按鈕就能隨時查看個人剩餘待辦、追蹤改善對策與統計！'
+            : '👋 大家好！我是「群組待辦小幫手」。建議將下方總覽卡片【設為公告（置頂）】，之後在群組直接 @同仁 交辦事項就會自動建檔，每人點按鈕就能隨時查看自己的剩餘待辦！'
         },
         flex.buildDashboardCard(stats, actor.groupId)
       ],
@@ -322,6 +326,12 @@ async function processSingleEvent(event, { simulated = false } = {}) {
     if (action === 'my_todos') {
       const result = await deliverPersonalTodos(actor, { simulated });
       return { actor, ...result };
+    }
+
+    if (action === 'open_andons' || action === 'list_cms' || action === 'andon_cms' || action === 'cm_status' || action === 'ack_andon' || action === 'resolve_andon' || action === 'dismiss_andon' || action === 'restore_andon' || action === 'andon_to_todo') {
+      if (!config.ENABLE_ANDON) {
+        return { actor, replies: [{ type: 'text', text: '⏸ 目前系統已暫停安燈功能，僅開放待辦管理。' }], privatePush: null };
+      }
     }
 
     if (action === 'open_andons') {
@@ -538,7 +548,9 @@ async function processSingleEvent(event, { simulated = false } = {}) {
         replies: [
           {
             type: 'text',
-            text: `✅ 開單人 ${actor.displayName} 已確認結案待辦 ${updated.id}「${updated.title}」！目前您還剩 ${summary.remainingTodos.length} 項待辦、${summary.activeCountermeasures.length} 項改善對策。`
+            text: config.ENABLE_ANDON
+              ? `✅ 開單人 ${actor.displayName} 已確認結案待辦 ${updated.id}「${updated.title}」！目前您還剩 ${summary.remainingTodos.length} 項待辦、${summary.activeCountermeasures.length} 項改善對策。`
+              : `✅ 開單人 ${actor.displayName} 已確認結案待辦 ${updated.id}「${updated.title}」！目前您還剩 ${summary.remainingTodos.length} 項待辦。`
           }
         ],
         privatePush: null
@@ -598,7 +610,9 @@ async function processSingleEvent(event, { simulated = false } = {}) {
             type: 'text',
             text:
               '🔒 您目前僅為單純加好友狀態，尚未在任何公司 LINE 群組內報到。\n' +
-              '為保護各群組資料隱私，無法透過私訊查看群組安燈、對策或待辦。\n' +
+              (config.ENABLE_ANDON
+                ? '為保護各群組資料隱私，無法透過私訊查看群組安燈、對策或待辦。\n'
+                : '為保護各群組資料隱私，無法透過私訊查看群組待辦事項。\n') +
               '請回到您所屬的 LINE 群組內發言或點擊群組公告看板！'
           }
         ],
@@ -610,9 +624,9 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       return { actor, replies: [flex.buildDashboardCard(store.getStats(actor.groupId), actor.groupId)], privatePush: null };
     }
 
-    // 誤判排除：回覆「非安燈」「不是安燈」「誤判」或「/非安燈 AD-006」
+    // 誤判排除：回覆「非安燈」僅在啟用安燈時作用
     const dismissMatch = text.match(/^\/?(?:非安燈|不是安燈|誤判|非異常|取消安燈|不統計)(?:\s+(AD-\d+))?$/i);
-    if (dismissMatch) {
+    if (dismissMatch && config.ENABLE_ANDON) {
       const targetId = dismissMatch[1];
       const target = targetId
         ? store.getAndon(targetId)
@@ -731,19 +745,35 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       return { actor, replies: [flex.buildPersonalTodoCard(summary, actor.groupId)], privatePush: null };
     }
 
-    if (/^\/?(?:安燈列表|未結案安燈|查安燈|異常列表)$/i.test(text)) {
+    if (
+      !config.ENABLE_ANDON &&
+      /^(?:\/(?:安燈|andon)(?:\s|$)|(?:安燈|andon)\s+|\/?(?:安燈列表|未結案安燈|查安燈|異常列表|對策追蹤|改善追蹤|改善對策|對策列表|capa)$)/i.test(text)
+    ) {
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text: '⏸️ 目前已暫停「安燈 / 改善對策」功能，僅保留待辦事項管理喔！如需查詢或管理待辦，請輸入「看板」或「我的待辦」。'
+          }
+        ],
+        privatePush: null
+      };
+    }
+
+    if (config.ENABLE_ANDON && /^\/?(?:安燈列表|未結案安燈|查安燈|異常列表)$/i.test(text)) {
       const active = store.listAndons({ groupId: actor.groupId, status: 'active' });
       return { actor, replies: [flex.buildOpenAndonsCarousel(active, actor.groupId)], privatePush: null };
     }
 
-    // 改善對策列表：對策追蹤 / 改善對策 / 查對策 AD-001
-    if (/^\/?(?:對策追蹤|改善追蹤|改善對策|對策列表|capa)$/i.test(text)) {
+    // 改善對策列表（僅啟用安燈時）
+    if (config.ENABLE_ANDON && /^\/?(?:對策追蹤|改善追蹤|改善對策|對策列表|capa)$/i.test(text)) {
       const activeCms = store.listCountermeasures({ groupId: actor.groupId, status: 'active' });
       return { actor, replies: [flex.buildCountermeasuresCarousel(activeCms, actor.groupId)], privatePush: null };
     }
 
     const andonCmsQuery = text.match(/^\/?(?:對策追蹤|查對策|改善對策)\s+(AD-\d+)$/i);
-    if (andonCmsQuery) {
+    if (config.ENABLE_ANDON && andonCmsQuery) {
       const aid = andonCmsQuery[1].toUpperCase();
       const cms = store.listCountermeasures({ andonId: aid });
       return {
@@ -755,9 +785,9 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       };
     }
 
-    // 記錄真因：/真因 AD-001 真因說明
+    // 記錄真因（僅啟用安燈時）
     const rootCauseMatch = text.match(/^\/?(?:真因|原因|rootcause)\s+(AD-\d+)\s+(.+)$/i);
-    if (rootCauseMatch) {
+    if (config.ENABLE_ANDON && rootCauseMatch) {
       const updated = store.updateAndon(rootCauseMatch[1], { rootCause: rootCauseMatch[2].trim() });
       if (!updated) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${rootCauseMatch[1]}` }], privatePush: null };
       return {
@@ -770,8 +800,8 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       };
     }
 
-    // 新增改善對策：/對策 AD-001 [暫時/永久/水平] 對策內容 [@負責人] [期限]
-    if (/^\/?(?:對策|改善對策|capa)\s+AD-\d+/i.test(text)) {
+    // 新增改善對策（僅啟用安燈時）
+    if (config.ENABLE_ANDON && /^\/?(?:對策|改善對策|capa)\s+AD-\d+/i.test(text)) {
       const parsed = parseCountermeasureCommand(text);
       if (parsed) {
         const andon = store.getAndon(parsed.andonId);
@@ -795,9 +825,9 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       }
     }
 
-    // 驗證結案對策：/驗證 CM-001 驗證結果說明（限開單人或管理員）
+    // 驗證結案對策：/驗證 CM-001 驗證結果說明（僅啟用安燈時）
     const verifyMatch = text.match(/^\/?(?:驗證|結案對策|verify)\s+(CM-\d+)(?:\s+(.+))?$/i);
-    if (verifyMatch) {
+    if (config.ENABLE_ANDON && verifyMatch) {
       const existingCm = store.getCountermeasure(verifyMatch[1]);
       if (!existingCm) return { actor, replies: [{ type: 'text', text: `找不到對策單號 ${verifyMatch[1]}` }], privatePush: null };
       if (!store.canCloseItem(actor, existingCm)) {
@@ -904,7 +934,7 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       return { actor, replies: [flex.buildHelpCard(actor.groupId)], privatePush: null };
     }
 
-    if (/^\/?(?:安燈|andon)\s+/i.test(text)) {
+    if (config.ENABLE_ANDON && /^\/?(?:安燈|andon)\s+/i.test(text)) {
       const parsed = parseAndonCommand(text);
       if (parsed) {
         const created = store.createAndon({
@@ -931,7 +961,7 @@ async function processSingleEvent(event, { simulated = false } = {}) {
     }
 
     const ackMatch = text.match(/^\/?(?:接手|認領|處理)\s+(AD-\d+)/i);
-    if (ackMatch) {
+    if (config.ENABLE_ANDON && ackMatch) {
       const updated = store.updateAndon(ackMatch[1], {
         status: 'in_progress',
         assigneeId: actor.userId,
@@ -942,7 +972,7 @@ async function processSingleEvent(event, { simulated = false } = {}) {
     }
 
     const resolveMatch = text.match(/^\/?(?:復歸|結案|解除)\s+(AD-\d+)(?:\s+(.+))?$/i);
-    if (resolveMatch) {
+    if (config.ENABLE_ANDON && resolveMatch) {
       const existing = store.getAndon(resolveMatch[1]);
       if (!existing) return { actor, replies: [{ type: 'text', text: `找不到安燈單號 ${resolveMatch[1]}` }], privatePush: null };
       if (!store.canCloseItem(actor, existing)) {
@@ -1001,8 +1031,8 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       };
     }
 
-    // ===== 智慧分流：1) 含安燈異常詞 → 開啟安燈；2) 非安燈 @成員 交辦（支援多人與預計回覆）→ 自動建待辦；3) 純求助詞 → 開啟安燈 =====
-    const andonDetected = detectAndonFromText(text, store.getDetectionRules());
+    // ===== 智慧分流：若暫停安燈（ENABLE_ANDON=false），完全不觸發安燈，僅自動擷取 @成員 待辦交辦 =====
+    const andonDetected = config.ENABLE_ANDON ? detectAndonFromText(text, store.getDetectionRules()) : null;
     const todoDetectedList = detectNonAndonTodosFromText(text, {
       knownMembers: store.listMembers(actor.groupId),
       lineMentionees: event.message?.mention?.mentionees || []
@@ -1045,7 +1075,7 @@ async function processSingleEvent(event, { simulated = false } = {}) {
         replies: [
           {
             type: 'text',
-            text: `📋 已自動建立 ${createdList.length} 筆非安燈交辦待辦：${summaryLine}${first.expectedReply ? `｜預計回覆：${first.expectedReply}` : ''}！若非待辦請點「🚫 非待辦」或回覆「非待辦」。`
+            text: `📋 已自動建立 ${createdList.length} 筆待辦事項：${summaryLine}${first.expectedReply ? `｜預計回覆：${first.expectedReply}` : ''}！若非待辦請點「🚫 非待辦」或回覆「非待辦」。`
           },
           ...createdList.slice(0, 4).map((c) => flex.buildTodoCard(c, actor.groupId))
         ],
@@ -1078,7 +1108,12 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       return {
         actor,
         replies: [
-          { type: 'text', text: '輸入「看板」、「我的待辦」、「對策追蹤」、「統計」或「說明」即可快速操作喔！' },
+          {
+            type: 'text',
+            text: config.ENABLE_ANDON
+              ? '輸入「看板」、「我的待辦」、「對策追蹤」、「統計」或「說明」即可快速操作喔！'
+              : '輸入「看板」、「我的待辦」、「統計」或「說明」即可快速操作喔！'
+          },
           flex.buildDashboardCard(store.getStats(actor.groupId), actor.groupId)
         ],
         privatePush: null

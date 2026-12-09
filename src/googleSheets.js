@@ -251,7 +251,9 @@ async function syncViaServiceAccount(store) {
   return {
     ok: true,
     mode: 'service_account',
-    message: `已透過 Service Account 同步 ${andonRows.length - 1} 筆安燈、${countermeasureRows.length - 1} 筆改善對策、${todoRows.length - 1} 筆待辦（含雲端備份）`
+    message: config.ENABLE_ANDON
+      ? `已透過 Service Account 同步 ${andonRows.length - 1} 筆安燈、${countermeasureRows.length - 1} 筆改善對策、${todoRows.length - 1} 筆待辦（含雲端備份）`
+      : `已透過 Service Account 同步 ${todoRows.length - 1} 筆待辦事項（含雲端備份）`
   };
 }
 
@@ -278,7 +280,9 @@ async function syncViaAppsScript(store) {
   return {
     ok: true,
     mode: 'apps_script',
-    message: `已透過 Apps Script 同步 ${andonRows.length - 1} 筆安燈、${countermeasureRows.length - 1} 筆改善對策、${todoRows.length - 1} 筆待辦（含雲端備份）`
+    message: config.ENABLE_ANDON
+      ? `已透過 Apps Script 同步 ${andonRows.length - 1} 筆安燈、${countermeasureRows.length - 1} 筆改善對策、${todoRows.length - 1} 筆待辦（含雲端備份）`
+      : `已透過 Apps Script 同步 ${todoRows.length - 1} 筆待辦事項（含雲端備份）`
   };
 }
 

@@ -38,6 +38,8 @@ module.exports = {
   LINE_CHANNEL_SECRET: process.env.LINE_CHANNEL_SECRET || '',
   LINE_CHANNEL_ACCESS_TOKEN: process.env.LINE_CHANNEL_ACCESS_TOKEN || '',
   LIFF_ID: process.env.LIFF_ID || '',
+  // 是否啟用安燈與改善對策功能（預設 false：純待辦模式；日後要開啟設 ENABLE_ANDON=true 即可）
+  ENABLE_ANDON: process.env.ENABLE_ANDON === 'true',
   PREFER_PRIVATE_TODO_PUSH: process.env.PREFER_PRIVATE_TODO_PUSH === 'true',
   ALLOWED_GROUP_IDS: (process.env.ALLOWED_GROUP_IDS || '')
     .split(',')
