@@ -290,7 +290,8 @@ async function handleRequest(req, res) {
     const emptyStats = {
       andon: { total: 0, open: 0, inProgress: 0, active: 0, resolved: 0, dismissed: 0, avgResolutionMinutes: 0 },
       countermeasure: { total: 0, planned: 0, inProgress: 0, verifying: 0, verified: 0, active: 0, overdue: 0, closureRate: 100 },
-      todo: { total: 0, pending: 0, inProgress: 0, remaining: 0, done: 0, completionRate: 100 },
+      todo: { total: 0, pending: 0, inProgress: 0, pendingReview: 0, remaining: 0, done: 0, completionRate: 100 },
+      meeting: { total: 0, open: 0, cancelled: 0 },
       byCategory: [],
       byStation: [],
       byMember: [],
@@ -309,7 +310,7 @@ async function handleRequest(req, res) {
       members,
       currentUser: activeMember,
       personal: noGroupAccess
-        ? { member: activeMember, remainingTodos: [], doneCount: 0, totalTodoCount: 0, activeAndons: [], activeCountermeasures: [], unclaimedAndons: [] }
+        ? { member: activeMember, remainingTodos: [], doneCount: 0, totalTodoCount: 0, activeAndons: [], activeCountermeasures: [], unclaimedAndons: [], pendingMeetings: [] }
         : store.getPersonalSummary({
             userId: activeMember?.userId,
             displayName: activeMember?.displayName,
@@ -319,6 +320,7 @@ async function handleRequest(req, res) {
       dismissedAndons: noGroupAccess ? [] : store.listAndons({ groupId: effectiveGroupId, status: 'dismissed' }),
       countermeasures: noGroupAccess ? [] : store.listCountermeasures({ groupId: effectiveGroupId }),
       todos: noGroupAccess ? [] : store.listTodos({ groupId: effectiveGroupId }),
+      meetings: noGroupAccess ? [] : store.listMeetings({ groupId: effectiveGroupId }),
       stats: noGroupAccess ? emptyStats : store.getStats(effectiveGroupId),
       detectionRules: noGroupAccess ? { enabled: true, issueKeywords: [], helpKeywords: [] } : store.getDetectionRules(),
       privateInbox: store.listSimulatedPrivate(activeMember?.userId),
@@ -413,13 +415,19 @@ async function handleRequest(req, res) {
     return sendJson(res, 201, { ok: true, andon: created, stats: store.getStats(created.groupId) });
   }
 
+  function hasGroupAccess(access, targetGroupId) {
+    if (!access?.authenticated || access.noGroupAccess) return false;
+    if (access.isAdmin) return true;
+    return Boolean(targetGroupId && Array.isArray(access.allowedGroupIds) && access.allowedGroupIds.includes(targetGroupId));
+  }
+
   const andonIdMatch = pathname.match(/^\/api\/andons\/(AD-\d+)$/i);
   if (andonIdMatch && req.method === 'PATCH') {
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
     const existing = store.getAndon(andonIdMatch[1]);
     if (!existing) return sendJson(res, 404, { ok: false, error: '找不到安燈項目' });
     const access = await resolveApiAccess(existing.groupId);
-    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無操作權限' });
+    if (!hasGroupAccess(access, existing.groupId)) return sendJson(res, 403, { ok: false, error: '無跨群組操作權限' });
     if (body.status === 'resolved' && !store.canCloseItem(access.member, existing)) {
       return sendJson(res, 403, {
         ok: false,
@@ -431,8 +439,14 @@ async function handleRequest(req, res) {
   }
 
   if (andonIdMatch && req.method === 'DELETE') {
-    const ok = store.deleteAndon(andonIdMatch[1]);
-    if (!ok) return sendJson(res, 404, { ok: false, error: '找不到安燈項目' });
+    const existing = store.getAndon(andonIdMatch[1]);
+    if (!existing) return sendJson(res, 404, { ok: false, error: '找不到安燈項目' });
+    const access = await resolveApiAccess(existing.groupId);
+    if (!hasGroupAccess(access, existing.groupId)) return sendJson(res, 403, { ok: false, error: '無操作權限' });
+    if (!store.canCloseItem(access.member, existing)) {
+      return sendJson(res, 403, { ok: false, error: `僅限開單人【${store.getOpenerName(existing)}】（或管理員）才能刪除` });
+    }
+    store.deleteAndon(andonIdMatch[1]);
     return sendJson(res, 200, { ok: true });
   }
 
@@ -453,6 +467,13 @@ async function handleRequest(req, res) {
   if (pathname === '/api/countermeasures' && req.method === 'POST') {
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
     if (!body.andonId) return sendJson(res, 400, { ok: false, error: '請指定關聯安燈單號 (andonId)' });
+    const parentAndon = store.getAndon(body.andonId);
+    const targetGid = parentAndon?.groupId || body.groupId || '';
+    const access = await resolveApiAccess(targetGid);
+    if (!hasGroupAccess(access, targetGid || access.effectiveGroupId)) {
+      return sendJson(res, 403, { ok: false, error: '無操作權限' });
+    }
+    body.groupId = parentAndon?.groupId || (access.effectiveGroupId === 'ALL' ? (body.groupId || store.db.groups[0]?.groupId) : access.effectiveGroupId);
     const created = store.createCountermeasure(body);
     return sendJson(res, 201, { ok: true, countermeasure: created, stats: store.getStats(created.groupId) });
   }
@@ -463,7 +484,7 @@ async function handleRequest(req, res) {
     const existing = store.getCountermeasure(cmIdMatch[1]);
     if (!existing) return sendJson(res, 404, { ok: false, error: '找不到改善對策項目' });
     const access = await resolveApiAccess(existing.groupId);
-    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無操作權限' });
+    if (!hasGroupAccess(access, existing.groupId)) return sendJson(res, 403, { ok: false, error: '無跨群組操作權限' });
     if (body.status === 'verified' && !store.canCloseItem(access.member, existing)) {
       return sendJson(res, 403, {
         ok: false,
@@ -475,8 +496,14 @@ async function handleRequest(req, res) {
   }
 
   if (cmIdMatch && req.method === 'DELETE') {
-    const ok = store.deleteCountermeasure(cmIdMatch[1]);
-    if (!ok) return sendJson(res, 404, { ok: false, error: '找不到改善對策項目' });
+    const existing = store.getCountermeasure(cmIdMatch[1]);
+    if (!existing) return sendJson(res, 404, { ok: false, error: '找不到改善對策項目' });
+    const access = await resolveApiAccess(existing.groupId);
+    if (!hasGroupAccess(access, existing.groupId)) return sendJson(res, 403, { ok: false, error: '無操作權限' });
+    if (!store.canCloseItem(access.member, existing)) {
+      return sendJson(res, 403, { ok: false, error: `僅限開單人【${store.getOpenerName(existing)}】（或管理員）才能刪除` });
+    }
+    store.deleteCountermeasure(cmIdMatch[1]);
     return sendJson(res, 200, { ok: true });
   }
 
@@ -504,7 +531,7 @@ async function handleRequest(req, res) {
     const existing = store.getTodo(todoIdMatch[1]);
     if (!existing) return sendJson(res, 404, { ok: false, error: '找不到待辦事項' });
     const access = await resolveApiAccess(existing.groupId);
-    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無操作權限' });
+    if (!hasGroupAccess(access, existing.groupId)) return sendJson(res, 403, { ok: false, error: '無跨群組操作權限' });
     if (body.status === 'done' && !store.canCloseItem(access.member, existing)) {
       return sendJson(res, 403, {
         ok: false,
@@ -516,18 +543,102 @@ async function handleRequest(req, res) {
   }
 
   if (todoIdMatch && req.method === 'DELETE') {
-    const ok = store.deleteTodo(todoIdMatch[1]);
-    if (!ok) return sendJson(res, 404, { ok: false, error: '找不到待辦事項' });
+    const existing = store.getTodo(todoIdMatch[1]);
+    if (!existing) return sendJson(res, 404, { ok: false, error: '找不到待辦事項' });
+    const access = await resolveApiAccess(existing.groupId);
+    if (!hasGroupAccess(access, existing.groupId)) return sendJson(res, 403, { ok: false, error: '無跨群組操作權限' });
+    if (!store.canCloseItem(access.member, existing)) {
+      return sendJson(res, 403, { ok: false, error: `僅限開單人【${store.getOpenerName(existing)}】（或管理員）才能刪除` });
+    }
+    store.deleteTodo(todoIdMatch[1]);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // ===== 6.5 會議邀請 CRUD & 接受/改期 API（嚴格群組隔離，絕不列為待辦）=====
+  if (pathname === '/api/meetings' && req.method === 'GET') {
+    const access = await resolveApiAccess(parsedUrl.searchParams.get('groupId') || '');
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無檢視權限' });
+    const status = parsedUrl.searchParams.get('status') || 'all';
+    return sendJson(res, 200, { ok: true, meetings: store.listMeetings({ groupId: access.effectiveGroupId, status }) });
+  }
+
+  if (pathname === '/api/meetings' && req.method === 'POST') {
+    const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
+    const access = await resolveApiAccess(body.groupId || '');
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無操作權限' });
+    const targetGid = access.effectiveGroupId === 'ALL'
+      ? (body.groupId && body.groupId !== 'ALL' ? body.groupId : store.db.groups[0]?.groupId)
+      : access.effectiveGroupId;
+    const created = store.createMeeting({
+      ...body,
+      groupId: targetGid,
+      organizerId: access.member?.userId || body.organizerId,
+      organizerName: access.member?.displayName || body.organizerName
+    });
+    if (body.notifyGroup && config.isLineConfigured() && created.groupId && created.groupId !== DEFAULT_GROUP_ID) {
+      lineClient.pushMessage(created.groupId, [flex.buildMeetingCard(created, created.groupId)]).catch(() => {});
+    }
+    return sendJson(res, 201, { ok: true, meeting: created, stats: store.getStats(created.groupId) });
+  }
+
+  const meetingRespondMatch = pathname.match(/^\/api\/meetings\/(MT-\d+)\/respond$/i);
+  if (meetingRespondMatch && req.method === 'POST') {
+    const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
+    const existing = store.getMeeting(meetingRespondMatch[1]);
+    if (!existing) return sendJson(res, 404, { ok: false, error: '找不到會議邀請' });
+    const access = await resolveApiAccess(existing.groupId);
+    if (!hasGroupAccess(access, existing.groupId)) return sendJson(res, 403, { ok: false, error: '無跨群組操作權限' });
+    const updated = store.respondMeeting(existing.id, {
+      userId: access.member?.userId,
+      displayName: access.member?.displayName,
+      status: body.status === 'declined' ? 'declined' : 'accepted',
+      proposedTime: body.proposedTime || '',
+      note: body.note || ''
+    });
+    return sendJson(res, 200, { ok: true, meeting: updated });
+  }
+
+  const meetingIdMatch = pathname.match(/^\/api\/meetings\/(MT-\d+)$/i);
+  if (meetingIdMatch && req.method === 'PATCH') {
+    const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
+    const existing = store.getMeeting(meetingIdMatch[1]);
+    if (!existing) return sendJson(res, 404, { ok: false, error: '找不到會議邀請' });
+    const access = await resolveApiAccess(existing.groupId);
+    if (!hasGroupAccess(access, existing.groupId)) return sendJson(res, 403, { ok: false, error: '無跨群組操作權限' });
+    if (!store.canCloseItem(access.member, existing)) {
+      return sendJson(res, 403, { ok: false, error: `僅限發起人【${existing.organizerName}】（或管理員）才能修改或取消此會議` });
+    }
+    const updated = store.updateMeeting(existing.id, body);
+    return sendJson(res, 200, { ok: true, meeting: updated });
+  }
+
+  if (meetingIdMatch && req.method === 'DELETE') {
+    const existing = store.getMeeting(meetingIdMatch[1]);
+    if (!existing) return sendJson(res, 404, { ok: false, error: '找不到會議邀請' });
+    const access = await resolveApiAccess(existing.groupId);
+    if (!hasGroupAccess(access, existing.groupId)) return sendJson(res, 403, { ok: false, error: '無跨群組操作權限' });
+    if (!store.canCloseItem(access.member, existing)) {
+      return sendJson(res, 403, { ok: false, error: `僅限發起人【${existing.organizerName}】（或管理員）才能刪除` });
+    }
+    store.deleteMeeting(existing.id);
     return sendJson(res, 200, { ok: true });
   }
 
   // ===== 7. Google Sheets 手動同步/回載、早會晨報 & CSV 匯出 =====
   if (pathname === '/api/sync/sheets' && req.method === 'POST') {
+    const access = await resolveApiAccess();
+    if (!access.authenticated || access.noGroupAccess) {
+      return sendJson(res, 403, { ok: false, error: '請先驗證 LINE 群組身分才能同步試算表' });
+    }
     const result = await googleSheets.syncNow(store);
     return sendJson(res, result.ok ? 200 : 502, result);
   }
 
   if (pathname === '/api/sync/restore' && req.method === 'POST') {
+    const access = await resolveApiAccess();
+    if (!access.authenticated || !access.isAdmin) {
+      return sendJson(res, 403, { ok: false, error: '僅限跨群組管理員執行雲端還原' });
+    }
     const result = await googleSheets.restoreIfConfigured(store);
     return sendJson(res, result.ok ? 200 : 502, result);
   }
@@ -582,6 +693,12 @@ async function handleRequest(req, res) {
     const access = await resolveApiAccess(parsedUrl.searchParams.get('groupId') || '');
     if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無匯出權限' });
     return sendCsv(res, `待辦事項清單_${new Date().toISOString().slice(0, 10)}.csv`, store.exportTodosCsv(access.effectiveGroupId));
+  }
+
+  if (pathname === '/api/export/meetings.csv' && req.method === 'GET') {
+    const access = await resolveApiAccess(parsedUrl.searchParams.get('groupId') || '');
+    if (!access.authenticated || access.noGroupAccess) return sendJson(res, 403, { ok: false, error: '無匯出權限' });
+    return sendCsv(res, `會議邀請紀錄_${new Date().toISOString().slice(0, 10)}.csv`, store.exportMeetingsCsv(access.effectiveGroupId));
   }
 
   // ===== 8. 本機 LINE 群組模擬測試 API（正式環境停用重設，防止路人誤清空正式資料）=====
