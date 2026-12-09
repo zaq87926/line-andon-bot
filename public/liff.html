@@ -790,7 +790,7 @@
     </div>
   </main>
 
-  <div class="dock-wrap">
+  <div class="dock-wrap" id="dockWrap">
     <nav class="bottom-nav">
       <button class="nav-btn active" data-tab="my" onclick="switchTab('my')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
@@ -1226,19 +1226,31 @@
 
     async function refresh() {
       try {
-        const qs = new URLSearchParams({ groupId: state.groupId, userId: state.userId });
+        const qs = new URLSearchParams({ groupId: state.groupId, userId: state.userId, _t: String(Date.now()) });
         state.data = await api(`/api/bootstrap?${qs}`);
         document.getElementById('fileProtocolBanner').style.display = 'none';
-      } catch {
-        state.data = OFFLINE_DEMO;
+      } catch (err) {
         if (isFileProtocol) {
+          state.data = OFFLINE_DEMO;
           document.getElementById('fileProtocolBanner').style.display = 'flex';
+        } else {
+          document.getElementById('dockWrap').style.display = 'none';
+          document.getElementById('appRoot').innerHTML = `
+            <div class="card" style="text-align:center;padding:32px 20px;max-width:460px;margin:24px auto;">
+              <div style="font-size:32px;margin-bottom:8px;">⚠️</div>
+              <h2 style="font-size:16px;font-weight:800;margin-bottom:6px;">無法驗證連線</h2>
+              <p style="font-size:13px;color:var(--text-secondary);margin-bottom:14px;">${esc(err.message || '請重新開啟 LIFF')}</p>
+              <button class="btn btn-primary btn-sm" onclick="location.reload()">重新載入</button>
+            </div>
+          `;
+          return;
         }
       }
 
-      // 正式環境未通過 LINE 登入驗證 → 顯示登入鎖定畫面（完全不顯示任何公司資料）
+      // 正式環境未通過 LINE 登入驗證 → 隱藏底部選單並顯示登入鎖定畫面（完全不顯示任何公司資料）
       if (state.data?.authRequired) {
         document.getElementById('userPill').style.display = 'none';
+        document.getElementById('dockWrap').style.display = 'none';
         document.getElementById('modeSubtitle').textContent = '需要 LINE 身分驗證';
         document.getElementById('groupBarWrap').innerHTML = '';
         document.getElementById('appRoot').innerHTML = `
@@ -1264,8 +1276,9 @@
       renderGroupBar();
       renderNavBadges();
 
-      // 單純加好友、從未在任何公司群組內驗證報到者 → 顯示安全隔離畫面，不外洩他群資料
+      // 單純加好友、從未在任何公司群組內驗證報到者 → 隱藏底部選單並顯示安全隔離畫面，絕不外洩他群資料
       if (state.data?.noGroupAccess) {
+        document.getElementById('dockWrap').style.display = 'none';
         document.getElementById('appRoot').innerHTML = `
           <div class="card" style="text-align:center;padding:34px 22px;max-width:480px;margin:20px auto;">
             <div style="font-size:36px;margin-bottom:10px;">🛡️</div>
@@ -1274,17 +1287,19 @@
               您好 <b>${esc(state.data.currentUser?.displayName || '')}</b>！<br/>
               您目前僅為 1 對 1 好友身分，尚未在任何公司 LINE 群組內發言或點擊群組看板，因此系統已自動隔離所有群組資料。
             </p>
-            <div class="callout callout-slate" style="text-align:left;font-size:12.5px;">
+            <div class="callout callout-slate" style="text-align:left;font-size:12.5px;margin-bottom:14px;">
               <b>如何開通本群組檢視權限？</b><br/>
               1. 請回到您所屬的 LINE 群組（例如品保主管群或 QCC 群）<br/>
               2. 在群組內發一則訊息或點擊置頂看板按鈕<br/>
-              3. 系統自動確認您的群組身分後，重新點開 LIFF 即可檢視<b>該群組專屬資料</b>！
+              3. 系統自動確認您的群組身分後，點下方按鈕重新驗證即可檢視<b>該群組專屬資料</b>！
             </div>
+            <button class="btn btn-primary btn-sm" onclick="refresh()">🔄 重新驗證群組權限</button>
           </div>
         `;
         return;
       }
 
+      document.getElementById('dockWrap').style.display = 'block';
       renderActiveTab();
       populateModalSelects();
     }
@@ -1431,6 +1446,7 @@
     }
 
     function switchTab(tab) {
+      if (state.data?.authRequired || state.data?.noGroupAccess) return;
       state.tab = tab;
       renderNavBadges();
       renderActiveTab();
