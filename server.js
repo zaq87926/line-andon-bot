@@ -148,6 +148,7 @@ async function handleRequest(req, res) {
       baseUrl: config.BASE_URL,
       defaultGroupId: DEFAULT_GROUP_ID,
       lineConfigured: config.isLineConfigured(),
+      enableAndon: config.ENABLE_ANDON,
       sheetsMode: config.getSheetsMode(),
       categories: ANDON_CATEGORIES,
       severities: SEVERITIES,
@@ -260,6 +261,7 @@ async function handleRequest(req, res) {
         config: {
           liffId: config.LIFF_ID,
           lineConfigured: config.isLineConfigured(),
+          enableAndon: config.ENABLE_ANDON,
           sheetsMode: config.getSheetsMode(),
           requireLineAuth: isProdAuth
         }
@@ -327,6 +329,7 @@ async function handleRequest(req, res) {
       config: {
         liffId: config.LIFF_ID,
         lineConfigured: config.isLineConfigured(),
+        enableAndon: config.ENABLE_ANDON,
         sheetsMode: config.getSheetsMode(),
         requireLineAuth: isProdAuth
       }
