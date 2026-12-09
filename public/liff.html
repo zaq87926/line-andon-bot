@@ -811,6 +811,11 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
         <span>全組待辦</span>
       </button>
+      <button class="nav-btn" data-tab="meetings" onclick="switchTab('meetings')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span>會議邀請</span>
+        <span class="nav-dot" id="badgeMeetings" style="display:none;background:#4f46e5;">0</span>
+      </button>
       <button class="nav-btn" data-tab="stats" onclick="switchTab('stats')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
         <span>統計匯出</span>
@@ -1064,6 +1069,76 @@
 
   <div class="toast" id="toast"></div>
 
+  <!-- 📅 發起會議邀請 Modal -->
+  <div class="modal-backdrop" id="meetingModal">
+    <div class="modal" style="max-width:460px;">
+      <div class="modal-header">
+        <div class="modal-title">📅 發起會議邀請（不列為待辦）</div>
+        <button class="btn btn-ghost btn-xs" onclick="closeModal('meetingModal')">✕</button>
+      </div>
+      <form id="meetingForm">
+        <div class="form-group">
+          <label>會議主題 *</label>
+          <input class="form-control" name="title" placeholder="例：本週品質異常檢討會議" required />
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>會議日期 *</label>
+            <input class="form-control" type="date" name="dueDate" id="meetingDueDate" required />
+          </div>
+          <div class="form-group">
+            <label>會議時間 *</label>
+            <input class="form-control" type="time" name="timePart" id="meetingTimePart" value="14:00" required />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>會議地點 / 連結（選填）</label>
+          <input class="form-control" name="location" placeholder="例：二樓會議室 / Teams 線上會議" />
+        </div>
+        <div class="form-group">
+          <label>受邀人員（不勾選即邀請本群全體）</label>
+          <div id="meetingInviteesWrap" style="display:flex;flex-wrap:wrap;gap:6px;max-height:130px;overflow-y:auto;padding:8px;background:#f8fafc;border:1px solid var(--border);border-radius:10px;"></div>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('meetingModal')">取消</button>
+          <button type="submit" class="btn btn-primary" style="background:#4f46e5;">發起會議邀請</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 🔄 拒絕會議並提議修改時間 Modal -->
+  <div class="modal-backdrop" id="meetingDeclineModal">
+    <div class="modal" style="max-width:440px;">
+      <div class="modal-header">
+        <div class="modal-title">🔄 拒絕並提議修改時間</div>
+        <button class="btn btn-ghost btn-xs" onclick="closeModal('meetingDeclineModal')">✕</button>
+      </div>
+      <form id="meetingDeclineForm">
+        <input type="hidden" name="id" id="declineMeetingId" />
+        <p id="declineMeetingTitle" style="font-size:13px;font-weight:700;margin-bottom:12px;color:#334155;"></p>
+        <div class="form-row">
+          <div class="form-group">
+            <label>建議新日期</label>
+            <input class="form-control" type="date" name="newDate" id="declineNewDate" />
+          </div>
+          <div class="form-group">
+            <label>建議新時間</label>
+            <input class="form-control" type="time" name="newTime" id="declineNewTime" value="15:00" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>或直接填寫建議時間／說明 *</label>
+          <input class="form-control" name="customTime" id="declineCustomTime" placeholder="例：週五下午 3 點後都可以，原時段需跑現場" />
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('meetingDeclineModal')">取消</button>
+          <button type="submit" class="btn btn-amber">送出拒絕與改期提議</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- 👑 跨群組查看權限管理 Modal（僅管理員可見） -->
   <div class="modal-backdrop" id="adminModal">
     <div class="modal" style="max-width:440px;">
@@ -1102,6 +1177,10 @@
       capaAndonFilter: 'all',
       todoMemberFilter: 'all',
       todoStatusFilter: 'active',
+      meetingStatusFilter: 'open',
+      deepLinkMeetingId: params.get('meetingId') || '',
+      deepLinkRespond: params.get('respond') || '',
+      deepLinkHandled: false,
       data: null,
       inLineLiff: false,
       idToken: '',
@@ -1170,7 +1249,7 @@
 
       const nav = document.getElementById('bottomNav');
       if (nav) {
-        nav.style.gridTemplateColumns = enabled ? 'repeat(5, 1fr)' : 'repeat(3, 1fr)';
+        nav.style.gridTemplateColumns = enabled ? 'repeat(6, 1fr)' : 'repeat(4, 1fr)';
         const andonBtn = nav.querySelector('button[data-tab="andon"]');
         const capaBtn = nav.querySelector('button[data-tab="capa"]');
         if (andonBtn) andonBtn.style.display = enabled ? 'flex' : 'none';
@@ -1334,6 +1413,15 @@
       document.getElementById('dockWrap').style.display = 'block';
       renderActiveTab();
       populateModalSelects();
+
+      // 若是從 LINE 會議邀請卡點「🔄 拒絕/改時間」進入，自動開啟該會議的提議改期視窗
+      if (!state.deepLinkHandled && state.deepLinkMeetingId && state.deepLinkRespond === 'decline') {
+        state.deepLinkHandled = true;
+        const found = (state.data.meetings || []).find((m) => m.id.toUpperCase() === state.deepLinkMeetingId.toUpperCase());
+        if (found) {
+          openMeetingDeclineModal(found.id, found.title);
+        }
+      }
     }
 
     function renderGroupBar() {
@@ -1466,6 +1554,7 @@
         : (p?.remainingTodos?.length || 0);
       const andonCount = enabled ? (state.data.stats?.andon?.active || 0) : 0;
       const capaCount = enabled ? (state.data.stats?.countermeasure?.active || 0) : 0;
+      const meetingPendingCount = p?.pendingMeetings?.length || 0;
 
       const setBadge = (id, count) => {
         const el = document.getElementById(id);
@@ -1476,6 +1565,7 @@
       setBadge('badgeMy', myCount);
       setBadge('badgeAndon', andonCount);
       setBadge('badgeCapa', capaCount);
+      setBadge('badgeMeetings', meetingPendingCount);
 
       document.querySelectorAll('.nav-btn').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.tab === state.tab);
@@ -1520,8 +1610,8 @@
       const u = state.data.currentUser;
       const uIds = [u.userId, ...(u.userIds || [])].filter(Boolean).map((s) => String(s).toLowerCase());
       const uName = String(u.displayName || '').trim().toLowerCase();
-      const openerId = String(item.reporterId || item.creatorId || '').trim().toLowerCase();
-      const openerName = String(item.reporterName || item.creatorName || '').trim().toLowerCase();
+      const openerId = String(item.reporterId || item.creatorId || item.organizerId || '').trim().toLowerCase();
+      const openerName = String(item.reporterName || item.creatorName || item.organizerName || '').trim().toLowerCase();
       if (openerId && uIds.includes(openerId)) return true;
       if (openerName && uName && openerName === uName) return true;
       return false;
@@ -1536,6 +1626,7 @@
       else if (state.tab === 'andon') root.innerHTML = renderAndonTab();
       else if (state.tab === 'capa') root.innerHTML = renderCapaTab();
       else if (state.tab === 'todos') root.innerHTML = renderTodosTab();
+      else if (state.tab === 'meetings') root.innerHTML = renderMeetingsTab();
       else root.innerHTML = renderStatsTab();
     }
 
@@ -1595,6 +1686,7 @@
                 : ''
             }
             <button class="btn hero-btn btn-sm" onclick="openTodoModal(true)">＋ 新增待辦</button>
+            <button class="btn hero-btn btn-sm" onclick="openMeetingModal()">📅 發起會議邀請</button>
           </div>
         </section>
 
@@ -2001,6 +2093,139 @@
       `;
     }
 
+    function renderMeetingCardHtml(m) {
+      const u = state.data.currentUser;
+      const isOrganizer = canCurrentUserClose(m);
+      const isOpen = m.status === 'open';
+      const myResp = (m.responses || []).find(
+        (r) =>
+          (u?.userId && r.userId && r.userId.toLowerCase() === u.userId.toLowerCase()) ||
+          (u?.displayName && r.displayName && r.displayName.trim().toLowerCase() === u.displayName.trim().toLowerCase())
+      );
+
+      const statusBadgeHtml =
+        m.status === 'cancelled'
+          ? '<span class="badge badge-slate">已取消</span>'
+          : '<span class="badge badge-purple">📅 會議邀請</span>';
+
+      const respRows = (m.responses || [])
+        .map((r) => {
+          let pill = '<span class="badge badge-slate">⏳ 待回覆</span>';
+          if (r.status === 'accepted') pill = '<span class="badge badge-green">✅ 已接受</span>';
+          else if (r.status === 'declined') pill = `<span class="badge badge-amber">🔄 提議改期：${esc(r.proposedTime || '另約時間')}</span>`;
+          const adoptBtn =
+            isOpen && isOrganizer && r.status === 'declined' && r.proposedTime && r.proposedTime !== '待提議新時間'
+              ? `<button class="btn btn-soft-purple btn-xs" onclick="adoptMeetingTime('${m.id}', '${esc(r.proposedTime)}')">採用此時間</button>`
+              : '';
+          return `
+            <div class="inline-capa-row">
+              <div style="min-width:0;">
+                <b>${esc(r.displayName)}</b>
+                ${r.note ? `<div style="font-size:11px;color:var(--text-muted);">${esc(r.note)}</div>` : ''}
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                ${pill}
+                ${adoptBtn}
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      return `
+        <article class="cm-card ${!isOpen ? 'verified' : ''}" style="${isOpen ? '' : 'opacity:0.72;'}">
+          <div class="item-top">
+            <div class="badge-group">
+              <span class="badge badge-slate">${esc(m.id)}</span>
+              ${statusBadgeHtml}
+              ${m.autoDetected ? '<span class="badge badge-blue">群組自動辨識</span>' : ''}
+              ${myResp?.status === 'accepted' ? '<span class="badge badge-green">我已接受</span>' : myResp?.status === 'declined' ? '<span class="badge badge-amber">我已提議改期</span>' : ''}
+            </div>
+            <span class="time-tag" style="background:#eef2ff;color:#4338ca;">🕒 ${esc(m.scheduledTime || m.dueDate || '待定')}</span>
+          </div>
+
+          <div class="item-title">${esc(m.title)}</div>
+          <div class="meta-bar">
+            <span>發起人：<b>${esc(m.organizerName)}</b></span>
+            ${m.location ? `<span>📍 ${esc(m.location)}</span>` : ''}
+            <span>✅ ${m.acceptedCount} · 🔄 ${m.declinedCount} · ⏳ ${m.pendingCount}</span>
+          </div>
+
+          <div class="inline-capa-box" style="background:#f8faff;border-color:#c7d2fe;">
+            <div style="font-size:12px;font-weight:700;color:#3730a3;margin-bottom:${(m.responses || []).length ? '6px' : '0'};">
+              受邀回覆狀態（不計入待辦事項）
+            </div>
+            ${respRows || '<div style="font-size:11.5px;color:#64748b;margin-top:3px;">邀請本群全體成員，請點擊下方按鈕回覆接受或提議改期。</div>'}
+          </div>
+
+          ${
+            isOpen
+              ? `
+            <div class="item-actions">
+              <button class="btn btn-green btn-sm" onclick="acceptMeeting('${m.id}')">✅ 接受會議</button>
+              <button class="btn btn-amber btn-sm" onclick="openMeetingDeclineModal('${m.id}', '${esc(m.title)}')">🔄 拒絕／提議修改時間</button>
+              ${
+                isOrganizer || m.autoDetected
+                  ? `<button class="btn btn-ghost btn-sm" style="margin-left:auto;color:var(--red);" onclick="cancelMeeting('${m.id}', ${m.autoDetected ? 'true' : 'false'})">${m.autoDetected ? '🚫 非會議' : '取消會議'}</button>`
+                  : ''
+              }
+            </div>
+          `
+              : ''
+          }
+        </article>
+      `;
+    }
+
+    function renderMeetingsTab() {
+      const meetings = state.data.meetings || [];
+      const u = state.data.currentUser;
+      const isPendingForMe = (m) => {
+        if (m.status !== 'open') return false;
+        const r = (m.responses || []).find(
+          (x) =>
+            (u?.userId && x.userId && x.userId.toLowerCase() === u.userId.toLowerCase()) ||
+            (u?.displayName && x.displayName && x.displayName.trim().toLowerCase() === u.displayName.trim().toLowerCase())
+        );
+        if (r) return r.status === 'pending';
+        return m.allMembers && !canCurrentUserClose(m);
+      };
+
+      const openCount = meetings.filter((m) => m.status === 'open').length;
+      const pendingMineCount = meetings.filter(isPendingForMe).length;
+
+      const filtered = meetings.filter((m) => {
+        if (state.meetingStatusFilter === 'open') return m.status === 'open';
+        if (state.meetingStatusFilter === 'pending_mine') return isPendingForMe(m);
+        return true;
+      });
+
+      return `
+        <div class="section-head">
+          <div class="section-title">📅 群組會議邀請 <span class="count-pill" style="background:#e0e7ff;color:#4338ca;">${openCount} 場進行中</span></div>
+          <button class="btn btn-primary btn-sm" style="background:#4f46e5;" onclick="openMeetingModal()">＋ 發起會議邀請</button>
+        </div>
+
+        <div class="callout callout-slate" style="margin-bottom:12px;">
+          💡 開會事項只會列在這裡讓受邀者點「<b>✅ 接受</b>」或「<b>🔄 拒絕／提議修改時間</b>」，<b>不會</b>列為個人待辦事項。
+        </div>
+
+        <div class="filter-scroll">
+          ${[
+            ['open', `進行中 (${openCount})`],
+            ['pending_mine', `待我回覆 (${pendingMineCount})`],
+            ['all', `全部 (${meetings.length})`]
+          ]
+            .map(([k, lb]) => `<button class="chip ${state.meetingStatusFilter === k ? 'active' : ''}" onclick="setMeetingFilter('${k}')">${lb}</button>`)
+            .join('')}
+        </div>
+
+        <div class="item-list">
+          ${filtered.length ? filtered.map((m) => renderMeetingCardHtml(m)).join('') : '<div class="empty-state">目前沒有符合條件的會議邀請</div>'}
+        </div>
+      `;
+    }
+
     function renderStatsTab() {
       const { stats } = state.data;
       const enabled = isAndonEnabled();
@@ -2032,6 +2257,7 @@
                 : ''
             }
             <a class="btn btn-ghost btn-sm" href="${API_BASE}/api/export/todos.csv?groupId=${encodeURIComponent(state.groupId)}${state.idToken ? `&idToken=${encodeURIComponent(state.idToken)}` : ''}">待辦 CSV</a>
+            <a class="btn btn-ghost btn-sm" href="${API_BASE}/api/export/meetings.csv?groupId=${encodeURIComponent(state.groupId)}${state.idToken ? `&idToken=${encodeURIComponent(state.idToken)}` : ''}">會議 CSV</a>
           </div>
         </div>
 
@@ -2138,6 +2364,7 @@
     function setCapaAndon(id) { state.capaAndonFilter = id; renderActiveTab(); }
     function setTodoStatus(k) { state.todoStatusFilter = k; renderActiveTab(); }
     function setTodoMember(m) { state.todoMemberFilter = m; renderActiveTab(); }
+    function setMeetingFilter(k) { state.meetingStatusFilter = k; renderActiveTab(); }
 
     function jumpToAndonCapa(andonId) {
       state.capaAndonFilter = andonId;
@@ -2172,6 +2399,74 @@
       const today = new Date().toISOString().slice(0, 10);
       document.getElementById('todoDueDate').value = today;
       document.getElementById('cmDueDate').value = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+      const mtDate = document.getElementById('meetingDueDate');
+      if (mtDate && !mtDate.value) mtDate.value = today;
+      const decDate = document.getElementById('declineNewDate');
+      if (decDate && !decDate.value) decDate.value = today;
+      const invWrap = document.getElementById('meetingInviteesWrap');
+      if (invWrap) {
+        invWrap.innerHTML = members
+          .map(
+            (m) => `
+              <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;background:#fff;border:1px solid #cbd5e1;padding:4px 9px;border-radius:999px;cursor:pointer;">
+                <input type="checkbox" name="invitees" value="${esc(m.userId)}|${esc(m.displayName)}" />
+                <span>${esc(m.displayName)}</span>
+              </label>
+            `
+          )
+          .join('');
+      }
+    }
+
+    function openMeetingModal() {
+      document.getElementById('meetingModal').classList.add('open');
+    }
+
+    function openMeetingDeclineModal(id, title) {
+      document.getElementById('declineMeetingId').value = id;
+      document.getElementById('declineMeetingTitle').textContent = `${id} · ${title}`;
+      document.getElementById('declineCustomTime').value = '';
+      document.getElementById('meetingDeclineModal').classList.add('open');
+    }
+
+    async function acceptMeeting(id) {
+      try {
+        await api(`/api/meetings/${id}/respond`, {
+          method: 'POST',
+          body: JSON.stringify({ status: 'accepted' })
+        });
+        showToast(`✅ 已接受會議邀請 ${id}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+      await refresh();
+    }
+
+    async function adoptMeetingTime(id, newTime) {
+      try {
+        await api(`/api/meetings/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ scheduledTime: newTime })
+        });
+        showToast(`🕒 已將會議 ${id} 時間更新為「${newTime}」`);
+      } catch (err) {
+        showToast(err.message);
+      }
+      await refresh();
+    }
+
+    async function cancelMeeting(id, isAuto) {
+      if (!confirm(isAuto ? `確定將 ${id} 標記為非會議並移除？` : `確定取消會議邀請 ${id}？`)) return;
+      try {
+        await api(`/api/meetings/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: isAuto ? 'dismissed' : 'cancelled' })
+        });
+        showToast(isAuto ? `已移除非會議項目 ${id}` : `已取消會議 ${id}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+      await refresh();
     }
 
     function openAndonModal() { document.getElementById('andonModal').classList.add('open'); }
@@ -2471,6 +2766,59 @@
       e.target.reset();
       closeModal('resolveModal');
       showToast(`${id} 已復歸結案`);
+      await refresh();
+    });
+
+    document.getElementById('meetingForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const dueDate = fd.get('dueDate') || '';
+      const timePart = fd.get('timePart') || '';
+      const scheduledTime = [dueDate, timePart].filter(Boolean).join(' ');
+      const checked = Array.from(e.target.querySelectorAll('input[name="invitees"]:checked')).map((el) => {
+        const [userId, displayName] = el.value.split('|');
+        return { userId, displayName };
+      });
+      await api('/api/meetings', {
+        method: 'POST',
+        body: JSON.stringify({
+          groupId: state.groupId,
+          title: fd.get('title'),
+          dueDate,
+          scheduledTime,
+          location: fd.get('location'),
+          invitees: checked,
+          allMembers: checked.length === 0,
+          notifyGroup: true
+        })
+      });
+      e.target.reset();
+      closeModal('meetingModal');
+      showToast('📅 已發起會議邀請（不會列為待辦）');
+      state.tab = 'meetings';
+      await refresh();
+    });
+
+    document.getElementById('meetingDeclineForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const id = fd.get('id');
+      const newDate = (fd.get('newDate') || '').trim();
+      const newTime = (fd.get('newTime') || '').trim();
+      const custom = (fd.get('customTime') || '').trim();
+      const pickerStr = [newDate, newTime].filter(Boolean).join(' ');
+      const proposedTime = custom && pickerStr ? `${pickerStr}（${custom}）` : (custom || pickerStr || '另約時間');
+      await api(`/api/meetings/${id}/respond`, {
+        method: 'POST',
+        body: JSON.stringify({
+          status: 'declined',
+          proposedTime,
+          note: custom
+        })
+      });
+      e.target.reset();
+      closeModal('meetingDeclineModal');
+      showToast(`🔄 已回覆拒絕並提議新時間：${proposedTime}`);
       await refresh();
     });
 
