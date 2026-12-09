@@ -57,6 +57,8 @@ function sendJson(res, status, data) {
   const payload = JSON.stringify(data);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+    'Pragma': 'no-cache',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Line-Signature, X-Admin-Secret'
@@ -72,7 +74,13 @@ function sendCsv(res, filename, csvContent) {
   res.end(csvContent);
 }
 
-function serveStatic(res, pathname) {
+function serveStatic(res, pathname, isProdAuth = false) {
+  // 正式環境關閉本機模擬器頁面，根目錄直接導向 LIFF
+  if (isProdAuth && (pathname === '/' || pathname === '/simulator.html')) {
+    res.writeHead(302, { Location: '/liff.html', 'Cache-Control': 'no-store' });
+    res.end();
+    return true;
+  }
   const safePath = pathname === '/' ? '/simulator.html' : pathname;
   const normalized = path.normalize(safePath).replace(/^(\.\.[/\\])+/, '');
   const fullPath = path.join(PUBLIC_DIR, normalized);
@@ -80,7 +88,11 @@ function serveStatic(res, pathname) {
     return false;
   }
   const ext = path.extname(fullPath).toLowerCase();
-  res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+  res.writeHead(200, {
+    'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+    'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+    'Pragma': 'no-cache'
+  });
   fs.createReadStream(fullPath).pipe(res);
   return true;
 }
@@ -255,6 +267,7 @@ async function handleRequest(req, res) {
     }
 
     const { isAdmin, member: activeMember, allowedGroupIds, effectiveGroupId, noGroupAccess } = access;
+    console.log(`[Auth] bootstrap user=${activeMember?.displayName || activeMember?.userId} admin=${isAdmin} allowed=${allowedGroupIds.length} eff=${effectiveGroupId} noAccess=${noGroupAccess}`);
     const visibleGroups = isAdmin
       ? store.db.groups
       : store.db.groups.filter((g) => allowedGroupIds.includes(g.groupId));
@@ -360,12 +373,16 @@ async function handleRequest(req, res) {
     return sendJson(res, 200, { ok: true, rules });
   }
 
-  // ===== 4. 成員登入註冊 (僅更新名稱，絕不從前端任意授予 groupId 權限) =====
+  // ===== 4. 成員登入註冊 (正式環境需驗證 Token，僅更新名稱，絕不授予 groupId 權限) =====
   if (pathname === '/api/members' && req.method === 'POST') {
+    const access = await resolveApiAccess();
+    if (isProdAuth && !access.authenticated) {
+      return sendJson(res, 401, { ok: false, error: '需要 LINE 登入憑證' });
+    }
     const body = JSON.parse((await readRawBody(req)).toString('utf8') || '{}');
     const member = store.upsertMember({
-      userId: body.userId,
-      displayName: body.displayName,
+      userId: isProdAuth ? access.member.userId : body.userId,
+      displayName: isProdAuth ? (access.member.displayName || body.displayName) : body.displayName,
       role: body.role || '產線成員',
       groupId: ''
     });
@@ -512,6 +529,15 @@ async function handleRequest(req, res) {
     return sendJson(res, result.ok ? 200 : 502, result);
   }
 
+  if (pathname === '/api/admin/export-snapshot' && req.method === 'GET') {
+    const access = await resolveApiAccess();
+    if (!access.authenticated || !access.isAdmin) {
+      return sendJson(res, 403, { ok: false, error: '需要管理員權限或 X-Admin-Secret' });
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(store.exportSnapshot());
+  }
+
   if (pathname === '/api/admin/import-snapshot' && req.method === 'POST') {
     const access = await resolveApiAccess();
     if (!access.authenticated || !access.isAdmin) {
@@ -610,7 +636,7 @@ async function handleRequest(req, res) {
   }
 
   // ===== 9. 靜態頁面 =====
-  if (req.method === 'GET' && serveStatic(res, pathname)) {
+  if (req.method === 'GET' && serveStatic(res, pathname, isProdAuth)) {
     return;
   }
 
