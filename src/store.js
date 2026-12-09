@@ -528,7 +528,14 @@ class DataStore {
           : [...config.CROSS_GROUP_ADMINS],
       detectionRules: parsed.detectionRules || JSON.parse(JSON.stringify(DEFAULT_DETECTION_RULES)),
       groups: Array.isArray(parsed.groups) && parsed.groups.length ? parsed.groups : createSeedData().groups,
-      members: Array.isArray(parsed.members) && parsed.members.length ? parsed.members : createSeedData().members,
+      members: (Array.isArray(parsed.members) && parsed.members.length ? parsed.members : createSeedData().members).map((m) => ({
+        ...m,
+        groupIds: Array.isArray(m.groupIds)
+          ? m.groupIds.filter((g) => g && g !== 'ALL' && g !== 'SHARED')
+          : m.groupId && m.groupId !== 'ALL' && m.groupId !== 'SHARED'
+            ? [m.groupId]
+            : []
+      })),
       andons: parsed.andons,
       countermeasures: Array.isArray(parsed.countermeasures) ? parsed.countermeasures : [],
       todos: parsed.todos,
