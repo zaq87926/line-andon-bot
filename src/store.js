@@ -57,8 +57,14 @@ function minutesBetween(startIso, endIso) {
   return Math.max(0, Math.round((end - start) / 60000));
 }
 
-function todayIsoDate() {
-  return new Date().toISOString().slice(0, 10);
+function todayIsoDate(now = new Date()) {
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  });
+  return fmt.format(now);
 }
 
 function isDateOverdue(dueDate, status) {
@@ -80,6 +86,7 @@ function createSeedData() {
       nextAndonSeq: 6,
       nextTodoSeq: 7,
       nextCountermeasureSeq: 6,
+      nextMeetingSeq: 1,
       lastSyncAt: null,
       lastSyncStatus: 'idle',
       lastSyncMessage: '尚未設定 Google 試算表同步（目前使用本機儲存）'
@@ -458,6 +465,14 @@ class DataStore {
           this.db.detectionRules = JSON.parse(JSON.stringify(DEFAULT_DETECTION_RULES));
           migrated = true;
         }
+        if (!Array.isArray(this.db.meetings)) {
+          this.db.meetings = [];
+          migrated = true;
+        }
+        if (!this.db.meta.nextMeetingSeq) {
+          this.db.meta.nextMeetingSeq = (this.db.meetings.length || 0) + 1;
+          migrated = true;
+        }
         if (!Array.isArray(this.db.crossGroupAdmins)) {
           this.db.crossGroupAdmins = [...config.CROSS_GROUP_ADMINS];
           migrated = true;
@@ -503,7 +518,8 @@ class DataStore {
       members: this.db.members,
       andons: this.db.andons,
       countermeasures: this.db.countermeasures,
-      todos: this.db.todos
+      todos: this.db.todos,
+      meetings: this.db.meetings || []
     });
   }
 
@@ -518,6 +534,7 @@ class DataStore {
         nextAndonSeq: parsed.meta?.nextAndonSeq || parsed.andons.length + 1,
         nextTodoSeq: parsed.meta?.nextTodoSeq || parsed.todos.length + 1,
         nextCountermeasureSeq: parsed.meta?.nextCountermeasureSeq || (parsed.countermeasures?.length || 0) + 1,
+        nextMeetingSeq: parsed.meta?.nextMeetingSeq || (parsed.meetings?.length || 0) + 1,
         lastSyncAt: new Date().toISOString(),
         lastSyncStatus: 'restored',
         lastSyncMessage: '已於啟動時從 Google 試算表自動回載完整資料'
@@ -539,6 +556,7 @@ class DataStore {
       andons: parsed.andons,
       countermeasures: Array.isArray(parsed.countermeasures) ? parsed.countermeasures : [],
       todos: parsed.todos,
+      meetings: Array.isArray(parsed.meetings) ? parsed.meetings : [],
       privateInbox: []
     };
     this.save(false);
@@ -637,8 +655,38 @@ class DataStore {
       };
       this.db.groups.push(group);
       this.save(false);
+    } else if (name && (!group.name || /^LINE 群組 \(/.test(group.name))) {
+      group.name = name;
+      this.save(true, `renameGroup:${gid}`);
     }
     return group;
+  }
+
+  updateGroupName(groupId, name) {
+    if (!groupId || !name) return null;
+    const group = this.ensureGroup(groupId, name);
+    if (group.name !== name) {
+      group.name = String(name).trim();
+      this.save(true, `renameGroup:${groupId}`);
+    }
+    return group;
+  }
+
+  removeMemberFromGroup(userId, groupId) {
+    if (!userId || !groupId) return false;
+    const member = this.findMemberExact({ userId });
+    if (!member) return false;
+    let changed = false;
+    if (Array.isArray(member.groupIds) && member.groupIds.includes(groupId)) {
+      member.groupIds = member.groupIds.filter((g) => g !== groupId);
+      changed = true;
+    }
+    if (member.groupId === groupId) {
+      member.groupId = member.groupIds?.[0] || '';
+      changed = true;
+    }
+    if (changed) this.save(true, `memberLeft:${userId}:${groupId}`);
+    return changed;
   }
 
   upsertMember({ userId, displayName, role = '產線成員', groupId = '' }) {
@@ -758,8 +806,8 @@ class DataStore {
     }
     const actorName = String(actor.displayName || matchedMember?.displayName || '').trim().toLowerCase();
 
-    const openerId = String(item.reporterId || item.creatorId || '').trim().toLowerCase();
-    const openerName = String(item.reporterName || item.creatorName || '').trim().toLowerCase();
+    const openerId = String(item.reporterId || item.creatorId || item.organizerId || '').trim().toLowerCase();
+    const openerName = String(item.reporterName || item.creatorName || item.organizerName || '').trim().toLowerCase();
 
     if (openerId && actorIds.has(openerId)) return true;
     if (openerName && actorName && openerName === actorName) return true;
@@ -767,7 +815,7 @@ class DataStore {
   }
 
   getOpenerName(item) {
-    return item?.reporterName || item?.creatorName || '開單人';
+    return item?.reporterName || item?.creatorName || item?.organizerName || '開單人';
   }
 
   listMembers(groupId) {
@@ -1264,6 +1312,230 @@ class DataStore {
     return true;
   }
 
+  // ===== Meeting Invites (會議邀請：僅接受 / 拒絕並提議改期，絕不列為待辦事項) =====
+
+  decorateMeeting(m) {
+    const responses = Array.isArray(m.responses) ? m.responses : [];
+    const accepted = responses.filter((r) => r.status === 'accepted');
+    const declined = responses.filter((r) => r.status === 'declined');
+    const pending = responses.filter((r) => r.status === 'pending');
+    return {
+      ...m,
+      responses,
+      acceptedCount: accepted.length,
+      declinedCount: declined.length,
+      pendingCount: pending.length
+    };
+  }
+
+  listMeetings({ groupId, status = 'all', includeDismissed = false } = {}) {
+    if (!Array.isArray(this.db.meetings)) this.db.meetings = [];
+    let list = [...this.db.meetings];
+    if (groupId && groupId !== 'ALL') {
+      list = list.filter((m) => m.groupId === groupId);
+    }
+    if (status === 'dismissed' || status === 'cancelled') {
+      list = list.filter((m) => m.status === status);
+    } else {
+      if (!includeDismissed) {
+        list = list.filter((m) => m.status !== 'dismissed');
+      }
+      if (status === 'active') {
+        list = list.filter((m) => m.status === 'open');
+      } else if (status !== 'all') {
+        list = list.filter((m) => m.status === status);
+      }
+    }
+    list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    return list.map((m) => this.decorateMeeting(m));
+  }
+
+  getMeeting(id) {
+    if (!Array.isArray(this.db.meetings)) this.db.meetings = [];
+    const found = this.db.meetings.find((m) => m.id.toUpperCase() === String(id || '').toUpperCase());
+    return found ? this.decorateMeeting(found) : null;
+  }
+
+  createMeeting({
+    groupId = DEFAULT_GROUP_ID,
+    title,
+    scheduledTime = '',
+    dueDate = '',
+    location = '',
+    invitees = [],
+    allMembers = false,
+    organizerId = '',
+    organizerName = '群組成員',
+    autoDetected = false
+  }) {
+    if (!Array.isArray(this.db.meetings)) this.db.meetings = [];
+    this.ensureGroup(groupId);
+    if (!this.db.meta.nextMeetingSeq) this.db.meta.nextMeetingSeq = this.db.meetings.length + 1;
+    const seq = this.db.meta.nextMeetingSeq++;
+    const id = `MT-${String(seq).padStart(3, '0')}`;
+
+    const organizer = this.findMemberExact({ userId: organizerId, displayName: organizerName });
+    const finalOrgId = organizer?.userId || organizerId || '';
+    const finalOrgName = organizer?.displayName || organizerName || '群組成員';
+
+    // 整理受邀名單（若有指定受邀人則建立初始待回覆紀錄；發起人預設為已接受）
+    const seen = new Set();
+    const responses = [];
+    const addInvitee = (uid, name, defaultStatus = 'pending') => {
+      const matched = this.findMemberExact({ userId: uid, displayName: name }) || this.findMember(name);
+      const finalUid = matched?.userId || uid || '';
+      const finalName = matched?.displayName || name || '';
+      const key = (finalUid || finalName).toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      responses.push({
+        userId: finalUid,
+        displayName: finalName,
+        status: defaultStatus,
+        proposedTime: '',
+        note: '',
+        respondedAt: defaultStatus === 'accepted' ? new Date().toISOString() : null
+      });
+    };
+
+    if (Array.isArray(invitees) && invitees.length > 0) {
+      for (const inv of invitees) {
+        if (typeof inv === 'string') addInvitee('', inv, 'pending');
+        else addInvitee(inv.userId || '', inv.displayName || '', 'pending');
+      }
+    } else if (allMembers) {
+      for (const m of this.listMembers(groupId)) {
+        const isOrg = (finalOrgId && m.userId === finalOrgId) || m.displayName === finalOrgName;
+        if (!isOrg) addInvitee(m.userId, m.displayName, 'pending');
+      }
+    }
+
+    const meeting = {
+      id,
+      groupId,
+      title: String(title || '群組會議邀請').trim(),
+      scheduledTime: String(scheduledTime || dueDate || todayIsoDate()).trim(),
+      dueDate: dueDate || todayIsoDate(),
+      location: String(location || '').trim(),
+      allMembers: Boolean(allMembers),
+      organizerId: finalOrgId,
+      organizerName: finalOrgName,
+      status: 'open', // open | cancelled | dismissed
+      autoDetected: Boolean(autoDetected),
+      responses,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    this.db.meetings.unshift(meeting);
+    this.save(true, `createMeeting:${id}`);
+    return this.decorateMeeting(meeting);
+  }
+
+  respondMeeting(id, { userId = '', displayName = '', status = 'accepted', proposedTime = '', note = '' }) {
+    if (!Array.isArray(this.db.meetings)) this.db.meetings = [];
+    const meeting = this.db.meetings.find((m) => m.id.toUpperCase() === String(id || '').toUpperCase());
+    if (!meeting) return null;
+
+    const matched = this.findMemberExact({ userId, displayName }) || this.findMember(displayName);
+    const finalUid = matched?.userId || userId || '';
+    const finalName = matched?.displayName || displayName || '群組成員';
+    const normStatus = status === 'declined' ? 'declined' : 'accepted';
+
+    if (!Array.isArray(meeting.responses)) meeting.responses = [];
+    let entry = meeting.responses.find(
+      (r) =>
+        (finalUid && r.userId && r.userId.toLowerCase() === finalUid.toLowerCase()) ||
+        (finalName && r.displayName && r.displayName.trim().toLowerCase() === finalName.trim().toLowerCase())
+    );
+    if (!entry) {
+      entry = { userId: finalUid, displayName: finalName, status: normStatus, proposedTime: '', note: '', respondedAt: null };
+      meeting.responses.push(entry);
+    } else {
+      if (finalUid && !entry.userId) entry.userId = finalUid;
+      if (finalName) entry.displayName = finalName;
+    }
+
+    entry.status = normStatus;
+    entry.proposedTime = normStatus === 'declined' ? String(proposedTime || '').trim() : '';
+    entry.note = String(note || '').trim();
+    entry.respondedAt = new Date().toISOString();
+    meeting.updatedAt = new Date().toISOString();
+
+    this.save(true, `respondMeeting:${meeting.id}:${normStatus}`);
+    return this.decorateMeeting(meeting);
+  }
+
+  updateMeeting(id, patch = {}) {
+    if (!Array.isArray(this.db.meetings)) this.db.meetings = [];
+    const meeting = this.db.meetings.find((m) => m.id.toUpperCase() === String(id || '').toUpperCase());
+    if (!meeting) return null;
+
+    if (patch.title !== undefined) meeting.title = String(patch.title).trim();
+    if (patch.location !== undefined) meeting.location = String(patch.location).trim();
+    if (patch.dueDate !== undefined) meeting.dueDate = String(patch.dueDate).trim();
+    if (patch.scheduledTime !== undefined) {
+      const nextTime = String(patch.scheduledTime).trim();
+      if (nextTime && nextTime !== meeting.scheduledTime) {
+        meeting.scheduledTime = nextTime;
+        // 改期後若明確要求重置回覆（預設把原本提議改期的成員重置為待確認）
+        if (patch.resetDeclined !== false && Array.isArray(meeting.responses)) {
+          for (const r of meeting.responses) {
+            if (r.status === 'declined') {
+              r.status = 'pending';
+              r.proposedTime = '';
+            }
+          }
+        }
+      }
+    }
+    if (patch.status && ['open', 'cancelled', 'dismissed'].includes(patch.status)) {
+      meeting.status = patch.status;
+    }
+    meeting.updatedAt = new Date().toISOString();
+    this.save(true, `updateMeeting:${meeting.id}`);
+    return this.decorateMeeting(meeting);
+  }
+
+  deleteMeeting(id) {
+    if (!Array.isArray(this.db.meetings)) this.db.meetings = [];
+    const idx = this.db.meetings.findIndex((m) => m.id.toUpperCase() === String(id || '').toUpperCase());
+    if (idx === -1) return false;
+    this.db.meetings.splice(idx, 1);
+    this.save(true, `deleteMeeting:${id}`);
+    return true;
+  }
+
+  exportMeetingsCsv(groupId) {
+    const statusLabel = { open: '進行中', cancelled: '已取消', dismissed: '非會議' };
+    const rows = [
+      ['會議編號', '會議主題', '會議時間', '地點/方式', '發起人', '狀態', '已接受', '拒絕/提議改期', '待回覆', '回覆明細', '建立時間']
+    ];
+    for (const m of this.listMeetings({ groupId })) {
+      const detail = (m.responses || [])
+        .map((r) => {
+          if (r.status === 'accepted') return `${r.displayName}:接受`;
+          if (r.status === 'declined') return `${r.displayName}:拒絕${r.proposedTime ? `(提議:${r.proposedTime})` : ''}`;
+          return `${r.displayName}:待回覆`;
+        })
+        .join(' / ');
+      rows.push([
+        m.id,
+        m.title,
+        m.scheduledTime,
+        m.location || '',
+        m.organizerName,
+        statusLabel[m.status] || m.status,
+        String(m.acceptedCount),
+        String(m.declinedCount),
+        String(m.pendingCount),
+        detail,
+        m.createdAt
+      ]);
+    }
+    return '\uFEFF' + rows.map((r) => r.map(csvEscape).join(',')).join('\r\n');
+  }
+
   // ===== Personal Summary (點擊查看個人剩餘待辦 + 負責安燈 + 改善對策) =====
 
   getPersonalSummary({ userId, displayName, groupId }) {
@@ -1298,6 +1570,15 @@ class DataStore {
       (a) => !a.assigneeId || a.assigneeName === '待認領'
     );
 
+    const activeMeetings = this.listMeetings({ groupId, status: 'active' });
+    const pendingMeetings = activeMeetings.filter((m) => {
+      const myResp = (m.responses || []).find(
+        (r) => (member.userId && r.userId === member.userId) || nameMatches(r.displayName)
+      );
+      if (myResp) return myResp.status === 'pending';
+      return m.allMembers && !((member.userId && m.organizerId === member.userId) || nameMatches(m.organizerName));
+    });
+
     return {
       member,
       remainingTodos,
@@ -1305,7 +1586,8 @@ class DataStore {
       totalTodoCount: allTodos.length,
       activeAndons,
       activeCountermeasures,
-      unclaimedAndons
+      unclaimedAndons,
+      pendingMeetings
     };
   }
 
@@ -1441,6 +1723,15 @@ class DataStore {
         done: doneTodos.length,
         completionRate
       },
+      meeting: (() => {
+        const meetings = this.listMeetings({ groupId });
+        const openMeetings = meetings.filter((m) => m.status === 'open');
+        return {
+          total: meetings.length,
+          open: openMeetings.length,
+          cancelled: meetings.filter((m) => m.status === 'cancelled').length
+        };
+      })(),
       byCategory,
       byStation,
       byMember,

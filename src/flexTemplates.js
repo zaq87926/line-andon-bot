@@ -123,7 +123,7 @@ function buildDashboardCard(stats, groupId) {
             { type: 'separator' },
             {
               type: 'text',
-              text: '💡 直接打「@姓名 事項，預計何時回覆」即自動建待辦；誤判回「非待辦」',
+              text: '💡 打「@姓名 事項」自動建待辦；打「@姓名 明天14:00開會…」會開會議邀請（不列為待辦）',
               size: 'xxs',
               color: '#64748B',
               wrap: true
@@ -155,7 +155,7 @@ function buildDashboardCard(stats, groupId) {
               height: 'sm',
               action: {
                 type: 'uri',
-                label: '📱 開啟 LIFF 待辦看板（不洗版）',
+                label: '📱 開啟 LIFF 待辦與會議看板',
                 uri: liffMyUrl
               }
             },
@@ -170,8 +170,8 @@ function buildDashboardCard(stats, groupId) {
                   height: 'sm',
                   action: {
                     type: 'postback',
-                    label: '📊 待辦統計',
-                    data: `action=stats&groupId=${encodeURIComponent(groupId)}`
+                    label: `📅 會議邀請 (${stats.meeting?.open || 0})`,
+                    data: `action=meeting_list&groupId=${encodeURIComponent(groupId)}`
                   }
                 },
                 {
@@ -180,11 +180,21 @@ function buildDashboardCard(stats, groupId) {
                   height: 'sm',
                   action: {
                     type: 'postback',
-                    label: '📖 指令教學',
-                    data: `action=help&groupId=${encodeURIComponent(groupId)}`
+                    label: '📊 待辦統計',
+                    data: `action=stats&groupId=${encodeURIComponent(groupId)}`
                   }
                 }
               ]
+            },
+            {
+              type: 'button',
+              style: 'link',
+              height: 'sm',
+              action: {
+                type: 'postback',
+                label: '📖 查看操作指令教學',
+                data: `action=help&groupId=${encodeURIComponent(groupId)}`
+              }
             }
           ]
         }
@@ -1099,14 +1109,15 @@ function buildTodoCard(todo, groupId) {
           ? '#64748B'
           : '#2563EB';
 
+  const autoLabel = config.ENABLE_ANDON ? '非安燈交辦' : '群組交辦';
   const bodyRows = [
     kvRow('負責人', todo.assigneeName || '未指派'),
-    kvRow('交辦來源', todo.autoDetected ? `🤖 非安燈交辦（${todo.creatorName || '群組'}）` : todo.creatorName || '群組成員'),
+    kvRow('交辦來源', todo.autoDetected ? `🤖 ${autoLabel}（${todo.creatorName || '群組'}）` : todo.creatorName || '群組成員'),
     kvRow('預計回覆', todo.expectedReply || todo.dueDate || '-'),
     kvRow('優先級', todo.priority)
   ];
   if (todo.replyNote) bodyRows.push(kvRow('回覆紀錄', todo.replyNote));
-  if (todo.linkedAndonId) bodyRows.push(kvRow('關聯安燈', todo.linkedAndonId));
+  if (config.ENABLE_ANDON && todo.linkedAndonId) bodyRows.push(kvRow('關聯安燈', todo.linkedAndonId));
 
   return makeFlex(`📋 待辦 ${todo.id}｜${todo.assigneeName}：${todo.title}`, {
     type: 'bubble',
@@ -1117,7 +1128,7 @@ function buildTodoCard(todo, groupId) {
       paddingAll: '12px',
       justifyContent: 'space-between',
       contents: [
-        { type: 'text', text: `${todo.id} ${todo.autoDetected ? '非安燈交辦' : '待辦事項'}`, color: '#FFFFFF', weight: 'bold', size: 'sm' },
+        { type: 'text', text: `${todo.id} ${todo.autoDetected ? autoLabel : '待辦事項'}`, color: '#FFFFFF', weight: 'bold', size: 'sm' },
         { type: 'text', text: meta.label, color: '#FFFFFF', weight: 'bold', size: 'xs', align: 'end' }
       ]
     },
@@ -1517,8 +1528,9 @@ function buildHelpCard(groupId) {
       ]
     : [
         helpRow('📋 自然語句自動建待辦', '直接打「@姓名 事項，預計明天15:00回覆」（支援同時 @多人）'),
-        helpRow('🚫 非待辦 / 取消待辦', '若誤判為待辦，回覆「非待辦」或點卡片按鈕立即移除不統計'),
-        helpRow('👤 我的待辦 / 看板', '查看自己剩餘待辦、呼叫群組置頂總覽卡'),
+        helpRow('📅 會議邀請（不列為待辦）', '打「@姓名 明天14:00開會討論…」或「/會議 主題 時間」，受邀人只需點接受或提議改時間（也可回「改期 MT-001 週五15:00」）'),
+        helpRow('🚫 非待辦 / 非會議', '若系統誤判，回覆「非待辦」或「非會議」立即移除不統計'),
+        helpRow('👤 我的待辦 / 會議列表 / 看板', '查看自己剩餘待辦、本群會議邀請、呼叫群組置頂總覽卡'),
         helpRow('✅ /完成 TD-001 [回覆說明]', '負責人回報會轉「待開單人驗收」；原開單人點按即正式結案'),
         helpRow('📊 統計 / 晨報', '檢視本群組各成員待辦統計與今日到期/逾期清單'),
         helpRow('👑 /管理員 / /綁定群組（僅管理員）', '設定跨群組管理員名單或綁定舊群組資料')
@@ -1578,6 +1590,229 @@ function helpRow(cmd, desc) {
   };
 }
 
+/**
+ * 9. 會議邀請卡（僅「接受」與「拒絕／提議修改時間」，絕不列為待辦事項）
+ */
+function buildMeetingBubble(meeting, groupId) {
+  const isClosed = meeting.status === 'cancelled' || meeting.status === 'dismissed';
+  const headerBg =
+    meeting.status === 'cancelled'
+      ? '#64748B'
+      : meeting.status === 'dismissed'
+        ? '#94A3B8'
+        : '#4F46E5';
+  const statusLabel =
+    meeting.status === 'cancelled'
+      ? '❌ 已取消'
+      : meeting.status === 'dismissed'
+        ? '🚫 非會議'
+        : '📅 會議邀請';
+
+  const declineUrl = config.getLiffUrl({
+    tab: 'meetings',
+    groupId,
+    meetingId: meeting.id,
+    respond: 'decline'
+  });
+
+  const infoRows = [
+    kvRow('會議時間', meeting.scheduledTime || meeting.dueDate || '待確認'),
+    kvRow('發起人', meeting.organizerName || '群組成員')
+  ];
+  if (meeting.location) infoRows.push(kvRow('地點/方式', meeting.location));
+
+  const responseItems = (meeting.responses || []).slice(0, 8).map((r) => {
+    let tag = '⏳ 待回覆';
+    let color = '#64748B';
+    if (r.status === 'accepted') {
+      tag = '✅ 已接受';
+      color = '#059669';
+    } else if (r.status === 'declined') {
+      tag = r.proposedTime ? `🔄 改期：${r.proposedTime}` : '🔄 拒絕/改期';
+      color = '#DC2626';
+    }
+    return {
+      type: 'box',
+      layout: 'horizontal',
+      spacing: 'sm',
+      contents: [
+        { type: 'text', text: r.displayName || '成員', size: 'xs', color: '#0F172A', flex: 3, wrap: true },
+        { type: 'text', text: tag, size: 'xs', color, weight: 'bold', align: 'end', flex: 5, wrap: true }
+      ]
+    };
+  });
+
+  if (!responseItems.length) {
+    responseItems.push({
+      type: 'text',
+      text: meeting.allMembers ? '邀請本群組全體成員，請點擊下方按鈕回覆參加意願' : '尚無回覆紀錄，請點擊下方按鈕回覆',
+      size: 'xs',
+      color: '#64748B',
+      wrap: true
+    });
+  }
+
+  const footerContents = [];
+  if (!isClosed) {
+    footerContents.push({
+      type: 'box',
+      layout: 'horizontal',
+      spacing: 'sm',
+      contents: [
+        {
+          type: 'button',
+          style: 'primary',
+          color: '#059669',
+          height: 'sm',
+          action: {
+            type: 'postback',
+            label: '✅ 接受',
+            data: `action=meeting_accept&id=${meeting.id}&groupId=${encodeURIComponent(groupId)}`,
+            displayText: `接受 ${meeting.id}`
+          }
+        },
+        {
+          type: 'button',
+          style: 'primary',
+          color: '#D97706',
+          height: 'sm',
+          action: {
+            type: 'uri',
+            label: '🔄 拒絕/改時間',
+            uri: declineUrl
+          }
+        }
+      ]
+    });
+    footerContents.push({
+      type: 'box',
+      layout: 'horizontal',
+      spacing: 'sm',
+      contents: [
+        {
+          type: 'button',
+          style: 'link',
+          height: 'sm',
+          action: {
+            type: 'postback',
+            label: '🔄 聊天室快速拒絕',
+            data: `action=meeting_decline&id=${meeting.id}&groupId=${encodeURIComponent(groupId)}`
+          }
+        },
+        {
+          type: 'button',
+          style: 'link',
+          height: 'sm',
+          action: {
+            type: 'postback',
+            label: meeting.autoDetected ? '🚫 非會議' : '❌ 取消會議',
+            data: `action=meeting_dismiss&id=${meeting.id}&groupId=${encodeURIComponent(groupId)}`
+          }
+        }
+      ]
+    });
+  }
+
+  return {
+    type: 'bubble',
+    header: {
+      type: 'box',
+      layout: 'horizontal',
+      backgroundColor: headerBg,
+      paddingAll: '12px',
+      justifyContent: 'space-between',
+      contents: [
+        { type: 'text', text: `${meeting.id} 會議邀請`, color: '#FFFFFF', weight: 'bold', size: 'sm' },
+        { type: 'text', text: statusLabel, color: '#E0E7FF', weight: 'bold', size: 'xs', align: 'end' }
+      ]
+    },
+    body: {
+      type: 'box',
+      layout: 'vertical',
+      spacing: 'sm',
+      paddingAll: '14px',
+      contents: [
+        { type: 'text', text: meeting.title, weight: 'bold', size: 'md', color: '#0F172A', wrap: true },
+        { type: 'text', text: '※ 此為會議邀請，不會計入個人待辦事項', size: 'xxs', color: '#4F46E5' },
+        { type: 'separator', margin: 'xs' },
+        ...infoRows,
+        { type: 'separator', margin: 'xs' },
+        {
+          type: 'text',
+          text: `出席回覆（✅ ${meeting.acceptedCount}｜🔄 ${meeting.declinedCount}｜⏳ ${meeting.pendingCount}）`,
+          size: 'xs',
+          weight: 'bold',
+          color: '#334155'
+        },
+        ...responseItems,
+        {
+          type: 'text',
+          text: `💬 也可直接回覆：「改期 ${meeting.id} 週五 15:00」`,
+          size: 'xxs',
+          color: '#64748B',
+          wrap: true,
+          margin: 'xs'
+        }
+      ]
+    },
+    ...(footerContents.length
+      ? {
+          footer: {
+            type: 'box',
+            layout: 'vertical',
+            spacing: 'xs',
+            paddingAll: '12px',
+            contents: footerContents
+          }
+        }
+      : {})
+  };
+}
+
+function buildMeetingCard(meeting, groupId) {
+  return makeFlex(`📅 會議邀請 ${meeting.id}｜${meeting.title}（${meeting.scheduledTime}）`, buildMeetingBubble(meeting, groupId));
+}
+
+function buildMeetingsCarousel(meetings, groupId) {
+  if (!meetings.length) {
+    return makeFlex('📅 本群組目前沒有進行中的會議邀請', {
+      type: 'bubble',
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'sm',
+        paddingAll: '18px',
+        contents: [
+          { type: 'text', text: '📅 會議邀請清單', weight: 'bold', size: 'md', color: '#4F46E5' },
+          { type: 'text', text: '本群組目前沒有進行中的會議邀請。直接打「@成員 明天14:00開會討論…」就會自動發起！', size: 'xs', color: '#475569', wrap: true }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '12px',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            color: '#4F46E5',
+            height: 'sm',
+            action: {
+              type: 'uri',
+              label: '📱 在 LIFF 發起會議邀請',
+              uri: config.getLiffUrl({ tab: 'meetings', groupId })
+            }
+          }
+        ]
+      }
+    });
+  }
+  return makeFlex(`📅 本群會議邀請（共 ${meetings.length} 場）`, {
+    type: 'carousel',
+    contents: meetings.slice(0, 10).map((m) => buildMeetingBubble(m, groupId))
+  });
+}
+
 module.exports = {
   buildDashboardCard,
   buildPersonalTodoCard,
@@ -1586,6 +1821,8 @@ module.exports = {
   buildCountermeasureCard,
   buildCountermeasuresCarousel,
   buildTodoCard,
+  buildMeetingCard,
+  buildMeetingsCarousel,
   buildStatsCard,
   buildDailyDigestCard,
   buildHelpCard

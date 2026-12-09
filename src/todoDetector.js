@@ -13,24 +13,64 @@ const IGNORE_CASUAL_PATTERN =
 const TASK_HINT_PATTERN =
   /(?:預計|預期|回覆|回復|回報|回傳|確認|協助|幫忙|處理|整理|更新|提供|寄出|發送|追蹤|檢查|核對|準備|安排|補齊|完成|提交|聯繫|聯絡|盤點|報價|採購|修改|修正|討論|跟進|明天|明日|後天|今日|今天|下班前|中午前|週[一二三四五六日天]|星期[一二三四五六日天]|禮拜[一二三四五六日天]|\d{1,2}\/\d{1,2}|\d{1,2}月\d{1,2}[日號]?|\d{1,2}:\d{2}|\d{1,2}點)/i;
 
+const MEETING_KEYWORD_PATTERN =
+  /(?:開會|會議|會議邀請|討論會|檢討會|協調會|溝通會|例會|週會|周會|月會|早會|晨會|線上會|線上會議|視訊會議|約時間|約個時間|會議室|teams|google\s*meet|zoom|meeting|sync\s*up)/i;
+
+const MEETING_EXCLUDE_TODO_PATTERN =
+  /(?:會議紀錄|會議記錄|會議資料|會議簡報|會議報告|開會紀錄|開會記錄|開會資料|開會簡報|整理會議|補會議|交會議|寄會議|發會議)/i;
+
+/**
+ * 取得台北時間 (UTC+8) 的年月日時分與星期，避免 Render UTC 伺服器在半夜 00:00-08:00 日期差一天
+ */
+function getTaipeiDateParts(now = new Date()) {
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    weekday: 'short',
+    hour12: false
+  });
+  const parts = {};
+  for (const p of fmt.formatToParts(now)) parts[p.type] = p.value;
+  const dayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour),
+    minute: Number(parts.minute),
+    dayOfWeek: dayMap[parts.weekday] ?? 0,
+    dateStr: `${parts.year}-${parts.month}-${parts.day}`
+  };
+}
+
+function taipeiVirtualDate(now = new Date()) {
+  const p = getTaipeiDateParts(now);
+  return new Date(Date.UTC(p.year, p.month - 1, p.day));
+}
+
 function formatDate(d) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
 
 function addDays(base, days) {
   const d = new Date(base.getTime());
-  d.setDate(d.getDate() + days);
+  d.setUTCDate(d.getUTCDate() + days);
   return d;
 }
 
-function nextWeekdayDate(base, targetDay) {
+function nextWeekdayDate(base, targetDay, forceNextWeek = false) {
   // targetDay: 0=日, 1=一 ... 6=六
-  const cur = base.getDay();
+  const cur = base.getUTCDay();
   let diff = targetDay - cur;
   if (diff <= 0) diff += 7;
+  if (forceNextWeek && diff < 7 && targetDay > cur) diff += 7;
   return addDays(base, diff);
 }
 
@@ -68,9 +108,11 @@ function parseTimePart(segment) {
 }
 
 /**
- * 解析中文預計回覆時間，回傳 { dueDate: 'YYYY-MM-DD', expectedReply: '原始/格式化描述', matchedPhrase }
+ * 解析中文預計回覆時間（嚴格以台北時區 Asia/Taipei 基準計算今天/明天/週幾）
+ * 回傳 { dueDate: 'YYYY-MM-DD', expectedReply: '原始/格式化描述', matchedPhrase }
  */
 function parseExpectedReply(text, now = new Date()) {
+  const baseDate = taipeiVirtualDate(now);
   // 優先抓取「預計 ... 回覆/回復/回報/完成」或「... 前回覆/回復」
   const clauseMatch =
     text.match(/(?:預計|預期)\s*([^，,。\n]{1,24}?)(?:回覆|回復|回報|回傳|完成|給|前|$)/) ||
@@ -82,7 +124,7 @@ function parseExpectedReply(text, now = new Date()) {
   // 1. YYYY-MM-DD / YYYY/MM/DD
   const ymd = probe.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
   if (ymd) {
-    dateObj = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+    dateObj = new Date(Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3])));
   }
 
   // 2. MM/DD or M月D日
@@ -92,34 +134,34 @@ function parseExpectedReply(text, now = new Date()) {
       const m = Number(md[1]);
       const d = Number(md[2]);
       if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        dateObj = new Date(now.getFullYear(), m - 1, d);
+        dateObj = new Date(Date.UTC(baseDate.getUTCFullYear(), m - 1, d));
       }
     }
   }
 
   // 3. 今天 / 明天 / 後天
   if (!dateObj) {
-    if (/今天|今日|今晚/.test(probe)) dateObj = now;
-    else if (/明天|明日/.test(probe)) dateObj = addDays(now, 1);
-    else if (/後天/.test(probe)) dateObj = addDays(now, 2);
+    if (/今天|今日|今晚/.test(probe)) dateObj = baseDate;
+    else if (/明天|明日/.test(probe)) dateObj = addDays(baseDate, 1);
+    else if (/後天/.test(probe)) dateObj = addDays(baseDate, 2);
   }
 
   // 4. 週一~週日
   if (!dateObj) {
-    const wk = probe.match(/(?:本|下)?(?:週|星期|禮拜)([一二三四五六日天])/);
+    const wk = probe.match(/(本|下)?(?:週|周|星期|禮拜)([一二三四五六日天])/);
     if (wk) {
       const map = { 日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
-      dateObj = nextWeekdayDate(now, map[wk[1]]);
+      dateObj = nextWeekdayDate(baseDate, map[wk[2]], wk[1] === '下');
     }
   }
 
   const timeStr = parseTimePart(probe);
 
   if (!clauseMatch && !dateObj && !timeStr) {
-    return { dueDate: formatDate(now), expectedReply: '', matchedPhrase: '' };
+    return { dueDate: formatDate(baseDate), expectedReply: '', matchedPhrase: '' };
   }
 
-  const dueDate = formatDate(dateObj || now);
+  const dueDate = formatDate(dateObj || baseDate);
   const rawLabel = clauseMatch ? clauseMatch[0].trim() : '';
   const expectedReply = timeStr ? `${dueDate} ${timeStr}` : (dateObj ? dueDate : (rawLabel || ''));
 
@@ -130,34 +172,32 @@ function parseExpectedReply(text, now = new Date()) {
   };
 }
 
-/**
- * 偵測「@誰誰誰 做什麼事情，預計何時回覆」類型的非安燈交辦待辦
- * 支援單則訊息同時 @多位成員，以及 LINE 原生 event.message.mention.mentionees（含空白姓名如 @Allen 黃偉倫、@Orange Hsu）
- * @returns {null | Array<{ assigneeId, assigneeName, title, dueDate, expectedReply, priority, autoDetected }>}
- */
-function detectNonAndonTodosFromText(rawText, { knownMembers = [], lineMentionees = [] } = {}) {
-  const text = String(rawText || '').trim();
-  if (!text || text.startsWith('/')) return null;
-
+function extractMentions(text, { knownMembers = [], lineMentionees = [] } = {}) {
   const mentions = [];
   let stripped = text;
+  let mentionAll = false;
 
-  // 1. 優先使用 LINE 原生 mentionees（精準支援含空白姓名與多人標記）
   if (Array.isArray(lineMentionees) && lineMentionees.length > 0) {
     const sorted = [...lineMentionees]
-      .filter((m) => m.type === 'user' || m.userId)
+      .filter((m) => m.type === 'user' || m.type === 'all' || m.userId)
       .sort((a, b) => b.index - a.index);
     for (const m of sorted) {
       const slice = text.slice(m.index, m.index + m.length);
-      const rawName = slice.replace(/^@/, '').trim();
-      mentions.unshift({ rawName, userId: m.userId || '' });
+      if (m.type === 'all' || /^@(?:all|所有人|大家|全體)$/i.test(slice.trim())) {
+        mentionAll = true;
+      } else {
+        const rawName = slice.replace(/^@/, '').trim();
+        mentions.unshift({ rawName, userId: m.userId || '' });
+      }
       stripped = stripped.slice(0, m.index) + stripped.slice(m.index + m.length);
     }
   }
 
-  // 2. 若無 LINE mentionees（模擬器或純文字輸入），改由已知成員名稱 + @正規表示式抓取多人
   if (mentions.length === 0) {
-    // 先比對已知含空白的成員名稱（例如 @Allen 黃偉倫、@Orange Hsu、@Shirley 若瑋）
+    if (/@(?:all|所有人|大家|全體)(?=[\s,，。：:、@]|$)/i.test(stripped)) {
+      mentionAll = true;
+      stripped = stripped.replace(/@(?:all|所有人|大家|全體)(?=[\s,，。：:、@]|$)/gi, ' ');
+    }
     const sortedMembers = [...knownMembers].sort((a, b) => b.displayName.length - a.displayName.length);
     for (const mem of sortedMembers) {
       const re = new RegExp(`@${mem.displayName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s,，。：:、@]|$)`, 'gi');
@@ -166,14 +206,96 @@ function detectNonAndonTodosFromText(rawText, { knownMembers = [], lineMentionee
         stripped = stripped.replace(re, ' ');
       }
     }
-    // 再抓其餘 @單字 標記（例如 @Bryan-張啟明）
     const regex = /@([^\s,，。：:、@]{1,24})/g;
     let match;
     while ((match = regex.exec(stripped)) !== null) {
-      mentions.push({ rawName: match[1].trim(), userId: '' });
+      const rawName = match[1].trim();
+      if (/^(?:all|所有人|大家|全體)$/i.test(rawName)) {
+        mentionAll = true;
+      } else {
+        mentions.push({ rawName, userId: '' });
+      }
     }
     stripped = stripped.replace(regex, ' ');
   }
+
+  return { mentions, stripped, mentionAll };
+}
+
+/**
+ * 偵測群組內的「會議邀請」自然語句（優先於待辦偵測，命中則不建立待辦！）
+ * 範例：
+ * - "@Allen @Bryan 明天下午2點開會討論客訴"
+ * - "@All 週五 10:00 一樓會議室開品保週會"
+ * - "明天下午3點請大家一起線上開會討論良率"
+ */
+function detectMeetingFromText(rawText, { knownMembers = [], lineMentionees = [], now = new Date() } = {}) {
+  const text = String(rawText || '').trim();
+  if (!text || text.startsWith('/')) return null;
+  if (!MEETING_KEYWORD_PATTERN.test(text)) return null;
+  // 若是在指派「整理會議紀錄 / 準備開會簡報」等產出文件工作，應歸類為待辦而非會議邀請
+  if (MEETING_EXCLUDE_TODO_PATTERN.test(text)) return null;
+
+  const { mentions, stripped, mentionAll } = extractMentions(text, { knownMembers, lineMentionees });
+  const afterMention = stripped.replace(/^[,，：:、\s]+/, '').replace(/\s{2,}/g, ' ').trim();
+  if (!afterMention || afterMention.length < 3) return null;
+
+  const { dueDate, expectedReply } = parseExpectedReply(afterMention, now);
+  const hasExplicitAudience = mentions.length > 0 || mentionAll || /大家|各位|同仁|主管們|全員/.test(afterMention);
+  // 若沒有 @人 也沒有明確對象/時間，避免純閒聊「剛開完會」誤觸
+  if (/剛開完會|開完會了|剛結束會議|會議結束/.test(afterMention)) return null;
+  if (!hasExplicitAudience && !expectedReply) return null;
+
+  let location = '';
+  const locMatch =
+    afterMention.match(/((?:[一二三四五六七八九十\d]+[樓F](?:大|小|[A-Za-z\d])?|[A-Za-z]\d?|第一|第二|第三|大|小)?會議室)/i) ||
+    afterMention.match(/(Teams|Google\s*Meet|Zoom|線上會議|視訊)/i);
+  if (locMatch) location = locMatch[1].trim();
+
+  const seenNames = new Set();
+  const invitees = [];
+  for (const m of mentions) {
+    const matchedMember =
+      knownMembers.find((km) => m.userId && km.userId === m.userId) ||
+      knownMembers.find(
+        (km) =>
+          km.displayName.toLowerCase() === m.rawName.toLowerCase() ||
+          km.displayName.toLowerCase().includes(m.rawName.toLowerCase()) ||
+          m.rawName.toLowerCase().includes(km.displayName.toLowerCase())
+      );
+    const finalName = matchedMember?.displayName || m.rawName;
+    if (!finalName || seenNames.has(finalName)) continue;
+    seenNames.add(finalName);
+    invitees.push({
+      userId: m.userId || matchedMember?.userId || '',
+      displayName: finalName
+    });
+  }
+
+  return {
+    title: afterMention.slice(0, 120),
+    dueDate,
+    scheduledTime: expectedReply || dueDate,
+    location,
+    invitees,
+    allMembers: mentionAll || invitees.length === 0,
+    autoDetected: true
+  };
+}
+
+/**
+ * 偵測「@誰誰誰 做什麼事情，預計何時回覆」類型的非安燈交辦待辦
+ * 支援單則訊息同時 @多位成員，以及 LINE 原生 event.message.mention.mentionees（含空白姓名如 @Allen 黃偉倫、@Orange Hsu）
+ * @returns {null | Array<{ assigneeId, assigneeName, title, dueDate, expectedReply, priority, autoDetected }>}
+ */
+function detectNonAndonTodosFromText(rawText, { knownMembers = [], lineMentionees = [], now = new Date() } = {}) {
+  const text = String(rawText || '').trim();
+  if (!text || text.startsWith('/')) return null;
+
+  // 若屬於會議邀請語句，交給會議邀請模組處理，絕不列為待辦事項！
+  if (detectMeetingFromText(text, { knownMembers, lineMentionees, now })) return null;
+
+  const { mentions, stripped } = extractMentions(text, { knownMembers, lineMentionees });
 
   if (mentions.length === 0) return null;
 
@@ -184,7 +306,7 @@ function detectNonAndonTodosFromText(rawText, { knownMembers = [], lineMentionee
   const hasHint = TASK_HINT_PATTERN.test(afterMention);
   if (!hasHint && afterMention.length < 6) return null;
 
-  const { dueDate, expectedReply, matchedPhrase } = parseExpectedReply(afterMention);
+  const { dueDate, expectedReply, matchedPhrase } = parseExpectedReply(afterMention, now);
 
   let title = afterMention;
   if (matchedPhrase && title.length > matchedPhrase.length + 3) {
@@ -234,5 +356,8 @@ function detectNonAndonTodoFromText(rawText, opts = {}) {
 module.exports = {
   detectNonAndonTodoFromText,
   detectNonAndonTodosFromText,
-  parseExpectedReply
+  detectMeetingFromText,
+  extractMentions,
+  parseExpectedReply,
+  getTaipeiDateParts
 };

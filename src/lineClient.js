@@ -136,10 +136,24 @@ async function verifyLiffIdToken(token) {
   }
 }
 
+const groupSummaryCache = new Map();
+async function getGroupSummary(groupId) {
+  if (!groupId || !config.LINE_CHANNEL_ACCESS_TOKEN || !String(groupId).startsWith('C')) return null;
+  const cached = groupSummaryCache.get(groupId);
+  if (cached && cached.expiresAt > Date.now()) return cached.data;
+  const res = await lineFetch(`/group/${groupId}/summary`, { method: 'GET' });
+  if (res.ok && res.data?.groupName) {
+    groupSummaryCache.set(groupId, { data: res.data, expiresAt: Date.now() + 6 * 3600 * 1000 });
+    return res.data;
+  }
+  return null;
+}
+
 module.exports = {
   verifySignature,
   replyMessage,
   pushMessage,
   getMemberProfile,
+  getGroupSummary,
   verifyLiffIdToken
 };

@@ -81,6 +81,7 @@ function buildSheetTables(store) {
   const andons = store.listAndons({ groupId: 'ALL' });
   const countermeasures = store.listCountermeasures({ groupId: 'ALL' });
   const todos = store.listTodos({ groupId: 'ALL' });
+  const meetings = store.listMeetings({ groupId: 'ALL' });
   const stats = store.getStats('ALL');
 
   const andonRows = [
@@ -160,7 +161,28 @@ function buildSheetTables(store) {
     ...stats.byMember.map((m) => [m.displayName, m.role, m.remainingTodos, m.activeAndons, m.activeCountermeasures, m.doneTodos])
   ];
 
-  return { andonRows, countermeasureRows, todoRows, summaryRows };
+  const meetingStatusLabel = { open: '📅 進行中', cancelled: '❌ 已取消', dismissed: '🚫 非會議' };
+  const meetingRows = [
+    ['會議編號', '群組ID', '會議主題', '會議時間', '地點/方式', '發起人', '狀態', '已接受', '拒絕/提議改期', '待回覆', '回覆明細', '建立時間'],
+    ...meetings.map((m) => [
+      m.id,
+      m.groupId,
+      m.title,
+      m.scheduledTime || m.dueDate || '',
+      m.location || '',
+      m.organizerName || '',
+      meetingStatusLabel[m.status] || m.status,
+      m.acceptedCount,
+      m.declinedCount,
+      m.pendingCount,
+      (m.responses || [])
+        .map((r) => (r.status === 'accepted' ? `${r.displayName}:接受` : r.status === 'declined' ? `${r.displayName}:改期(${r.proposedTime || ''})` : `${r.displayName}:待回覆`))
+        .join(' / '),
+      formatDateTime(m.createdAt)
+    ])
+  ];
+
+  return { andonRows, countermeasureRows, todoRows, meetingRows, summaryRows };
 }
 
 async function ensureSheetTabs(accessToken, sheetNames) {
@@ -205,9 +227,9 @@ function chunkString(str, size = 40000) {
 
 async function syncViaServiceAccount(store) {
   const accessToken = await getServiceAccountAccessToken();
-  const { andonRows, countermeasureRows, todoRows, summaryRows } = buildSheetTables(store);
+  const { andonRows, countermeasureRows, todoRows, meetingRows, summaryRows } = buildSheetTables(store);
   const backupRows = [['SNAPSHOT_CHUNK'], ...chunkString(store.exportSnapshot())];
-  const tabs = ['安燈紀錄', '改善對策追蹤', '待辦事項', '統計總覽', '_系統備份'];
+  const tabs = ['安燈紀錄', '改善對策追蹤', '待辦事項', '會議邀請', '統計總覽', '_系統備份'];
   await ensureSheetTabs(accessToken, tabs);
 
   // 先清除舊內容再寫入，避免刪除項目後殘留尾行
@@ -237,6 +259,7 @@ async function syncViaServiceAccount(store) {
           { range: "'安燈紀錄'!A1", values: andonRows },
           { range: "'改善對策追蹤'!A1", values: countermeasureRows },
           { range: "'待辦事項'!A1", values: todoRows },
+          { range: "'會議邀請'!A1", values: meetingRows },
           { range: "'統計總覽'!A1", values: summaryRows },
           { range: "'_系統備份'!A1", values: backupRows }
         ]
@@ -258,7 +281,7 @@ async function syncViaServiceAccount(store) {
 }
 
 async function syncViaAppsScript(store) {
-  const { andonRows, countermeasureRows, todoRows, summaryRows } = buildSheetTables(store);
+  const { andonRows, countermeasureRows, todoRows, meetingRows, summaryRows } = buildSheetTables(store);
   const res = await fetch(config.GOOGLE_APPS_SCRIPT_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -269,6 +292,7 @@ async function syncViaAppsScript(store) {
       andonRows,
       countermeasureRows,
       todoRows,
+      meetingRows,
       summaryRows,
       snapshotChunks: chunkString(store.exportSnapshot()).map((r) => r[0])
     })

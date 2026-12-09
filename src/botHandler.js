@@ -1,7 +1,13 @@
 const config = require('./config');
 const { store, DEFAULT_GROUP_ID, normalizeCategory, normalizeCountermeasureType } = require('./store');
 const { detectAndonFromText } = require('./andonDetector');
-const { detectNonAndonTodosFromText, parseExpectedReply } = require('./todoDetector');
+const {
+  detectNonAndonTodosFromText,
+  detectMeetingFromText,
+  extractMentions,
+  parseExpectedReply,
+  getTaipeiDateParts
+} = require('./todoDetector');
 const { buildDailyDigestForGroup } = require('./scheduler');
 const lineClient = require('./lineClient');
 const flex = require('./flexTemplates');
@@ -28,6 +34,17 @@ async function resolveActor(event) {
   }
   if (!displayName) displayName = `成員-${String(userId).slice(-4)}`;
 
+  // 若在真實群組內且群組名稱尚未取得，自動呼叫 LINE API 抓真實群組名稱
+  if (source.groupId && config.isLineConfigured()) {
+    const grp = store.ensureGroup(source.groupId);
+    if (!grp.name || /^LINE 群組 \(/.test(grp.name)) {
+      const summary = await lineClient.getGroupSummary(source.groupId).catch(() => null);
+      if (summary?.groupName) {
+        store.updateGroupName(source.groupId, summary.groupName);
+      }
+    }
+  }
+
   // 只有在真實群組內發言/點擊時，才把該群組加入成員的授權 groupIds（單純加好友 groupId 為空，不授權任何群組）
   const member = store.upsertMember({ userId, displayName, groupId: rawGroupId });
   const allowedGroupIds = store.getMemberGroupIds(member);
@@ -53,14 +70,14 @@ async function resolveActor(event) {
 }
 
 function extractDate(text) {
-  let dueDate = new Date().toISOString().slice(0, 10);
+  let dueDate = getTaipeiDateParts().dateStr;
   let rest = text;
   const dateMatch = rest.match(/(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\/\d{1,2})/);
   if (dateMatch) {
     const rawDate = dateMatch[1];
     if (rawDate.includes('/') && rawDate.length <= 5) {
       const [m, d] = rawDate.split('/');
-      const year = new Date().getFullYear();
+      const year = getTaipeiDateParts().year;
       dueDate = `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     } else {
       dueDate = rawDate.replace(/\//g, '-');
@@ -232,6 +249,18 @@ async function deliverPersonalTodos(actor, { simulated = false, forceGroupReply 
 }
 
 async function processSingleEvent(event, { simulated = false } = {}) {
+  // -1. 成員退出群組事件（memberLeft）：自動回收該成員對此群組的查閱權限！
+  if (event.type === 'memberLeft' && event.source?.groupId && Array.isArray(event.left?.members)) {
+    const gid = event.source.groupId;
+    for (const u of event.left.members) {
+      if (u?.userId) {
+        store.removeMemberFromGroup(u.userId, gid);
+        console.log(`[Auth] 成員退出群組，已自動回收權限: user=${u.userId} group=${gid}`);
+      }
+    }
+    return { actor: { groupId: gid, userId: '', displayName: '' }, replies: [], privatePush: null };
+  }
+
   const actor = await resolveActor(event);
 
   // 0. 剛加好友事件（follow）：明確說明單純加好友不會開放任何群組資料
@@ -505,8 +534,12 @@ async function processSingleEvent(event, { simulated = false } = {}) {
     }
 
     if (action === 'start_todo' && id) {
+      const existing = store.getTodo(id);
+      if (!existing) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
+      if (!isAdmin && existing.groupId !== targetGroupId) {
+        return { actor, replies: [{ type: 'text', text: '🔒 無法操作其他群組的待辦事項。' }], privatePush: null };
+      }
       const updated = store.updateTodo(id, { status: 'in_progress' });
-      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
       return {
         actor,
         replies: [
@@ -520,6 +553,9 @@ async function processSingleEvent(event, { simulated = false } = {}) {
     if (action === 'complete_todo' && id) {
       const existing = store.getTodo(id);
       if (!existing) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
+      if (!isAdmin && existing.groupId !== targetGroupId) {
+        return { actor, replies: [{ type: 'text', text: '🔒 無法操作其他群組的待辦事項。' }], privatePush: null };
+      }
 
       // 僅限開單人（或跨群組管理員）才能正式結案；非開單人點擊自動轉為「待開單人驗收」
       if (!store.canCloseItem(actor, existing)) {
@@ -558,8 +594,12 @@ async function processSingleEvent(event, { simulated = false } = {}) {
     }
 
     if (action === 'dismiss_todo' && id) {
+      const existing = store.getTodo(id);
+      if (!existing) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
+      if (!isAdmin && existing.groupId !== targetGroupId) {
+        return { actor, replies: [{ type: 'text', text: '🔒 無法操作其他群組的待辦事項。' }], privatePush: null };
+      }
       const updated = store.updateTodo(id, { status: 'dismissed' });
-      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
       return {
         actor,
         replies: [
@@ -571,13 +611,98 @@ async function processSingleEvent(event, { simulated = false } = {}) {
     }
 
     if (action === 'restore_todo' && id) {
+      const existing = store.getTodo(id);
+      if (!existing) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
+      if (!isAdmin && existing.groupId !== targetGroupId) {
+        return { actor, replies: [{ type: 'text', text: '🔒 無法操作其他群組的待辦事項。' }], privatePush: null };
+      }
       const updated = store.updateTodo(id, { status: 'pending' });
-      if (!updated) return { actor, replies: [{ type: 'text', text: `找不到待辦 ${id}` }], privatePush: null };
       return {
         actor,
         replies: [
           { type: 'text', text: `↩️ ${actor.displayName} 已將 ${updated.id} 還原為待辦事項！` },
           flex.buildTodoCard(updated, targetGroupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    // ===== 會議邀請 Postback（接受 / 拒絕提議改期 / 列表 / 非會議取消）=====
+    if (action === 'meeting_list') {
+      const meetings = store.listMeetings({ groupId: targetGroupId, status: 'active' });
+      return { actor, replies: [flex.buildMeetingsCarousel(meetings, targetGroupId)], privatePush: null };
+    }
+
+    if (action === 'meeting_accept' && id) {
+      const existing = store.getMeeting(id);
+      if (!existing) return { actor, replies: [{ type: 'text', text: `找不到會議邀請 ${id}` }], privatePush: null };
+      if (!isAdmin && existing.groupId !== targetGroupId) {
+        return { actor, replies: [{ type: 'text', text: '🔒 無法操作其他群組的會議邀請。' }], privatePush: null };
+      }
+      const updated = store.respondMeeting(id, {
+        userId: actor.userId,
+        displayName: actor.displayName,
+        status: 'accepted'
+      });
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `✅ ${actor.displayName} 已接受會議 ${updated.id}「${updated.title}」（${updated.scheduledTime}）` },
+          flex.buildMeetingCard(updated, targetGroupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (action === 'meeting_decline' && id) {
+      const existing = store.getMeeting(id);
+      if (!existing) return { actor, replies: [{ type: 'text', text: `找不到會議邀請 ${id}` }], privatePush: null };
+      if (!isAdmin && existing.groupId !== targetGroupId) {
+        return { actor, replies: [{ type: 'text', text: '🔒 無法操作其他群組的會議邀請。' }], privatePush: null };
+      }
+      const updated = store.respondMeeting(id, {
+        userId: actor.userId,
+        displayName: actor.displayName,
+        status: 'declined',
+        proposedTime: '待提議新時間'
+      });
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text: `🔄 ${actor.displayName} 已回覆無法參加 ${updated.id}「${updated.title}」。\n👉 請直接回覆「改期 ${updated.id} 週五 15:00」提議新時間，或點卡片「🔄 拒絕/改時間」在介面選時間！`
+          },
+          flex.buildMeetingCard(updated, targetGroupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    if (action === 'meeting_dismiss' && id) {
+      const existing = store.getMeeting(id);
+      if (!existing) return { actor, replies: [{ type: 'text', text: `找不到會議邀請 ${id}` }], privatePush: null };
+      if (!isAdmin && existing.groupId !== targetGroupId) {
+        return { actor, replies: [{ type: 'text', text: '🔒 無法操作其他群組的會議邀請。' }], privatePush: null };
+      }
+      if (!existing.autoDetected && !store.canCloseItem(actor, existing)) {
+        return {
+          actor,
+          replies: [{ type: 'text', text: `🔒 僅限發起人【${existing.organizerName}】（或管理員）才能取消此會議邀請。` }],
+          privatePush: null
+        };
+      }
+      const nextStatus = existing.autoDetected ? 'dismissed' : 'cancelled';
+      const updated = store.updateMeeting(id, { status: nextStatus });
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text: nextStatus === 'dismissed'
+              ? `🚫 ${actor.displayName} 已將 ${updated.id} 標記為【非會議】並移除。`
+              : `❌ ${actor.displayName} 已取消會議邀請 ${updated.id}「${updated.title}」。`
+          }
         ],
         privatePush: null
       };
@@ -588,6 +713,20 @@ async function processSingleEvent(event, { simulated = false } = {}) {
   if (event.type === 'message' && event.message?.type === 'text') {
     const text = (event.message.text || '').trim();
     if (!text) return { actor, replies: [], privatePush: null };
+
+    // 在真實群組中被 LINE 原生 @標記 的成員，自動開通「本群組專屬」查閱權限（避免尚未發言前打不開 LIFF）
+    if (actor.rawGroupId && Array.isArray(event.message?.mention?.mentionees)) {
+      for (const m of event.message.mention.mentionees) {
+        if (m?.type === 'user' && m.userId) {
+          const taggedName = text.slice(m.index, m.index + m.length).replace(/^@/, '').trim();
+          store.upsertMember({
+            userId: m.userId,
+            displayName: taggedName || undefined,
+            groupId: actor.rawGroupId
+          });
+        }
+      }
+    }
 
     // 安全閘門：1 對 1 好友聊天室中，若使用者不是跨群管理員且沒有任何已驗證的所屬群組，全面禁止查詢任何群組資料！
     if (actor.sourceType === 'user' && !actor.isAdmin && !actor.groupId) {
@@ -998,6 +1137,9 @@ async function processSingleEvent(event, { simulated = false } = {}) {
     if (doneMatch) {
       const existing = store.getTodo(doneMatch[1]);
       if (!existing) return { actor, replies: [{ type: 'text', text: `找不到待辦單號 ${doneMatch[1]}` }], privatePush: null };
+      if (!actor.isAdmin && existing.groupId !== actor.groupId) {
+        return { actor, replies: [{ type: 'text', text: '🔒 無法操作其他群組的待辦事項。' }], privatePush: null };
+      }
       if (!store.canCloseItem(actor, existing)) {
         const updated = store.updateTodo(doneMatch[1], {
           status: 'pending_review',
@@ -1031,7 +1173,138 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       };
     }
 
-    // ===== 智慧分流：若暫停安燈（ENABLE_ANDON=false），完全不觸發安燈，僅自動擷取 @成員 待辦交辦 =====
+    // ===== 會議邀請文字指令（/會議、會議列表、接受 MT-xxx、拒絕/改期 MT-xxx 時間、非會議）=====
+    if (/^\/?(?:會議列表|會議邀請|查會議|我的會議|meetings?)$/i.test(text)) {
+      const meetings = store.listMeetings({ groupId: actor.groupId, status: 'active' });
+      return { actor, replies: [flex.buildMeetingsCarousel(meetings, actor.groupId)], privatePush: null };
+    }
+
+    const acceptMeetingMatch = text.match(/^\/?(?:接受|參加|同意)(?:會議)?\s+(MT-\d+)$/i);
+    if (acceptMeetingMatch) {
+      const existing = store.getMeeting(acceptMeetingMatch[1]);
+      if (!existing) return { actor, replies: [{ type: 'text', text: `找不到會議邀請 ${acceptMeetingMatch[1]}` }], privatePush: null };
+      if (!actor.isAdmin && existing.groupId !== actor.groupId) {
+        return { actor, replies: [{ type: 'text', text: '🔒 無法操作其他群組的會議邀請。' }], privatePush: null };
+      }
+      const updated = store.respondMeeting(existing.id, {
+        userId: actor.userId,
+        displayName: actor.displayName,
+        status: 'accepted'
+      });
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `✅ ${actor.displayName} 已接受會議 ${updated.id}「${updated.title}」` },
+          flex.buildMeetingCard(updated, actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    const declineMeetingMatch = text.match(/^\/?(?:拒絕|改期|提議改期|修改時間|改時間)(?:會議)?\s+(MT-\d+)(?:\s+(.+))?$/i);
+    if (declineMeetingMatch) {
+      const existing = store.getMeeting(declineMeetingMatch[1]);
+      if (!existing) return { actor, replies: [{ type: 'text', text: `找不到會議邀請 ${declineMeetingMatch[1]}` }], privatePush: null };
+      if (!actor.isAdmin && existing.groupId !== actor.groupId) {
+        return { actor, replies: [{ type: 'text', text: '🔒 無法操作其他群組的會議邀請。' }], privatePush: null };
+      }
+      const proposedRaw = (declineMeetingMatch[2] || '').trim();
+      const parsedNewTime = proposedRaw ? parseExpectedReply(proposedRaw) : null;
+      const proposedTime = parsedNewTime?.expectedReply
+        ? (proposedRaw.includes(parsedNewTime.expectedReply) ? proposedRaw : `${parsedNewTime.expectedReply}（${proposedRaw}）`)
+        : (proposedRaw || '提議另約時間');
+      const updated = store.respondMeeting(existing.id, {
+        userId: actor.userId,
+        displayName: actor.displayName,
+        status: 'declined',
+        proposedTime
+      });
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text: `🔄 ${actor.displayName} 已婉拒 ${updated.id} 並提議修改時間：【${proposedTime}】！\n發起人 ${updated.organizerName} 可在 LIFF 會議邀請頁一鍵採用新時間。`
+          },
+          flex.buildMeetingCard(updated, actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    const dismissMeetingMatch = text.match(/^\/?(?:非會議|不是會議|取消會議)(?:\s+(MT-\d+))?$/i);
+    if (dismissMeetingMatch) {
+      let target = dismissMeetingMatch[1] ? store.getMeeting(dismissMeetingMatch[1]) : null;
+      if (!target) {
+        target = store.listMeetings({ groupId: actor.groupId, status: 'active' })[0] || null;
+      }
+      if (!target) {
+        return { actor, replies: [{ type: 'text', text: '目前沒有可移除的會議邀請。' }], privatePush: null };
+      }
+      if (!actor.isAdmin && target.groupId !== actor.groupId) {
+        return { actor, replies: [{ type: 'text', text: '🔒 無法操作其他群組的會議邀請。' }], privatePush: null };
+      }
+      const updated = store.updateMeeting(target.id, { status: target.autoDetected ? 'dismissed' : 'cancelled' });
+      return {
+        actor,
+        replies: [{ type: 'text', text: `🚫 ${actor.displayName} 已移除會議邀請 ${updated.id}「${updated.title}」。` }],
+        privatePush: null
+      };
+    }
+
+    if (/^\/(?:會議|開會|meeting)\s+/i.test(text)) {
+      const body = text.replace(/^\/(?:會議|開會|meeting)\s+/i, '').trim();
+      const { mentions, stripped, mentionAll } = extractMentions(body, {
+        knownMembers: store.listMembers(actor.groupId),
+        lineMentionees: event.message?.mention?.mentionees || []
+      });
+      const parsedTime = parseExpectedReply(stripped);
+      const created = store.createMeeting({
+        groupId: actor.groupId,
+        title: stripped.trim() || '群組會議邀請',
+        scheduledTime: parsedTime.expectedReply || parsedTime.dueDate,
+        dueDate: parsedTime.dueDate,
+        invitees: mentions.map((m) => ({ userId: m.userId, displayName: m.rawName })),
+        allMembers: mentionAll || mentions.length === 0,
+        organizerId: actor.userId,
+        organizerName: actor.displayName,
+        autoDetected: false
+      });
+      return {
+        actor,
+        replies: [
+          { type: 'text', text: `📅 已發起會議邀請 ${created.id}（不列為待辦事項），請受邀同仁點選「✅ 接受」或「🔄 拒絕/改時間」！` },
+          flex.buildMeetingCard(created, actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+
+    // ===== 智慧分流：1. 先判斷是否為「會議邀請」（絕不列為待辦事項！） 2. 再判斷安燈/待辦 =====
+    const meetingDetected = detectMeetingFromText(text, {
+      knownMembers: store.listMembers(actor.groupId),
+      lineMentionees: event.message?.mention?.mentionees || []
+    });
+    if (meetingDetected) {
+      const created = store.createMeeting({
+        groupId: actor.groupId,
+        ...meetingDetected,
+        organizerId: actor.userId,
+        organizerName: actor.displayName
+      });
+      return {
+        actor,
+        replies: [
+          {
+            type: 'text',
+            text: `📅 已開啟會議邀請 ${created.id}（${created.scheduledTime}），不會列為待辦事項！\n請受邀同仁點「✅ 接受」或「🔄 拒絕/改時間」（也可直接回「改期 ${created.id} 建議時間」）；若非會議請回「非會議」。`
+          },
+          flex.buildMeetingCard(created, actor.groupId)
+        ],
+        privatePush: null
+      };
+    }
+
     const andonDetected = config.ENABLE_ANDON ? detectAndonFromText(text, store.getDetectionRules()) : null;
     const todoDetectedList = detectNonAndonTodosFromText(text, {
       knownMembers: store.listMembers(actor.groupId),
