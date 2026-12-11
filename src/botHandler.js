@@ -542,10 +542,7 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       const updated = store.updateTodo(id, { status: 'in_progress' });
       return {
         actor,
-        replies: [
-          { type: 'text', text: `🔄 ${actor.displayName} 已開始處理待辦 ${updated.id}：${updated.title}` },
-          flex.buildTodoCard(updated, targetGroupId)
-        ],
+        replies: [flex.buildTodoCard(updated, targetGroupId)],
         privatePush: null
       };
     }
@@ -557,36 +554,23 @@ async function processSingleEvent(event, { simulated = false } = {}) {
         return { actor, replies: [{ type: 'text', text: '🔒 無法操作其他群組的待辦事項。' }], privatePush: null };
       }
 
-      // 僅限開單人（或跨群組管理員）才能正式結案；非開單人點擊自動轉為「待開單人驗收」
+      // 僅限開單人（或跨群組管理員）才能正式結案；非開單人點擊自動轉為「待開單人驗收」（僅發 1 張精簡卡不洗版）
       if (!store.canCloseItem(actor, existing)) {
         const updated = store.updateTodo(id, { status: 'pending_review' });
         return {
           actor,
-          replies: [
-            {
-              type: 'text',
-              text: `📤 ${actor.displayName} 已回報完成待辦 ${updated.id}「${updated.title}」！\n🔒 系統已設為【僅限開單人結案】，狀態轉為「👀 待開單人驗收」，請開單人【${store.getOpenerName(updated)}】點擊下方按鈕確認結案。`
-            },
-            flex.buildTodoCard(updated, targetGroupId)
-          ],
+          replies: [flex.buildTodoCard(updated, targetGroupId)],
           privatePush: null
         };
       }
 
       const updated = store.updateTodo(id, { status: 'done' });
-      const summary = store.getPersonalSummary({
-        userId: actor.userId,
-        displayName: actor.displayName,
-        groupId: targetGroupId
-      });
       return {
         actor,
         replies: [
           {
             type: 'text',
-            text: config.ENABLE_ANDON
-              ? `✅ 開單人 ${actor.displayName} 已確認結案待辦 ${updated.id}「${updated.title}」！目前您還剩 ${summary.remainingTodos.length} 項待辦、${summary.activeCountermeasures.length} 項改善對策。`
-              : `✅ 開單人 ${actor.displayName} 已確認結案待辦 ${updated.id}「${updated.title}」！目前您還剩 ${summary.remainingTodos.length} 項待辦。`
+            text: `✅ ${actor.displayName} 已確認結案 ${updated.id}「${updated.title.slice(0, 30)}」`
           }
         ],
         privatePush: null
@@ -603,8 +587,7 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       return {
         actor,
         replies: [
-          { type: 'text', text: `🚫 ${actor.displayName} 已將 ${updated.id}「${updated.title}」標記為【非待辦（誤判）】，不列入待辦統計！` },
-          flex.buildTodoCard(updated, targetGroupId)
+          { type: 'text', text: `🚫 ${actor.displayName} 已移除非待辦 ${updated.id}` }
         ],
         privatePush: null
       };
@@ -619,15 +602,12 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       const updated = store.updateTodo(id, { status: 'pending' });
       return {
         actor,
-        replies: [
-          { type: 'text', text: `↩️ ${actor.displayName} 已將 ${updated.id} 還原為待辦事項！` },
-          flex.buildTodoCard(updated, targetGroupId)
-        ],
+        replies: [flex.buildTodoCard(updated, targetGroupId)],
         privatePush: null
       };
     }
 
-    // ===== 會議邀請 Postback（接受 / 拒絕提議改期 / 列表 / 非會議取消）=====
+    // ===== 會議邀請 Postback（僅發 1 張精簡更新卡，不洗版）=====
     if (action === 'meeting_list') {
       const meetings = store.listMeetings({ groupId: targetGroupId, status: 'active' });
       return { actor, replies: [flex.buildMeetingsCarousel(meetings, targetGroupId)], privatePush: null };
@@ -646,10 +626,7 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       });
       return {
         actor,
-        replies: [
-          { type: 'text', text: `✅ ${actor.displayName} 已接受會議 ${updated.id}「${updated.title}」（${updated.scheduledTime}）` },
-          flex.buildMeetingCard(updated, targetGroupId)
-        ],
+        replies: [flex.buildMeetingCard(updated, targetGroupId)],
         privatePush: null
       };
     }
@@ -668,13 +645,7 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       });
       return {
         actor,
-        replies: [
-          {
-            type: 'text',
-            text: `🔄 ${actor.displayName} 已回覆無法參加 ${updated.id}「${updated.title}」。\n👉 請直接回覆「改期 ${updated.id} 週五 15:00」提議新時間，或點卡片「🔄 拒絕/改時間」在介面選時間！`
-          },
-          flex.buildMeetingCard(updated, targetGroupId)
-        ],
+        replies: [flex.buildMeetingCard(updated, targetGroupId)],
         privatePush: null
       };
     }
@@ -1272,10 +1243,7 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       });
       return {
         actor,
-        replies: [
-          { type: 'text', text: `📅 已發起會議邀請 ${created.id}（不列為待辦事項），請受邀同仁點選「✅ 接受」或「🔄 拒絕/改時間」！` },
-          flex.buildMeetingCard(created, actor.groupId)
-        ],
+        replies: [flex.buildMeetingCard(created, actor.groupId)],
         privatePush: null
       };
     }
@@ -1294,13 +1262,7 @@ async function processSingleEvent(event, { simulated = false } = {}) {
       });
       return {
         actor,
-        replies: [
-          {
-            type: 'text',
-            text: `📅 已開啟會議邀請 ${created.id}（${created.scheduledTime}），不會列為待辦事項！\n請受邀同仁點「✅ 接受」或「🔄 拒絕/改時間」（也可直接回「改期 ${created.id} 建議時間」）；若非會議請回「非會議」。`
-          },
-          flex.buildMeetingCard(created, actor.groupId)
-        ],
+        replies: [flex.buildMeetingCard(created, actor.groupId)],
         privatePush: null
       };
     }
@@ -1341,17 +1303,10 @@ async function processSingleEvent(event, { simulated = false } = {}) {
           creatorName: actor.displayName
         })
       );
-      const summaryLine = createdList.map((c) => `${c.id}（${c.assigneeName}）`).join('、');
-      const first = createdList[0];
+      // 僅回覆 1 則精簡橫向小卡（單人為 1 張 kilo 小卡；多人為 1 則橫向 Carousel 滑動卡，絕不洗版！）
       return {
         actor,
-        replies: [
-          {
-            type: 'text',
-            text: `📋 已自動建立 ${createdList.length} 筆待辦事項：${summaryLine}${first.expectedReply ? `｜預計回覆：${first.expectedReply}` : ''}！若非待辦請點「🚫 非待辦」或回覆「非待辦」。`
-          },
-          ...createdList.slice(0, 4).map((c) => flex.buildTodoCard(c, actor.groupId))
-        ],
+        replies: [flex.buildTodosCarousel(createdList, actor.groupId)],
         privatePush: null
       };
     }

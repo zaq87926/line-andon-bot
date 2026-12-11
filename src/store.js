@@ -694,7 +694,11 @@ class DataStore {
     const validGroupId = groupId && groupId !== 'ALL' && groupId !== 'SHARED' ? groupId : '';
     if (validGroupId) this.ensureGroup(validGroupId);
 
-    let member = userId ? this.db.members.find((m) => m.userId === userId) : null;
+    let member = userId
+      ? this.db.members.find(
+          (m) => m.userId === userId || (Array.isArray(m.userIds) && m.userIds.includes(userId))
+        )
+      : null;
     if (!member && displayName) {
       member = this.db.members.find((m) => m.displayName.toLowerCase() === String(displayName).trim().toLowerCase());
     }

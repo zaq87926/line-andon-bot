@@ -71,26 +71,26 @@ function buildDashboardCard(stats, groupId) {
   const liffMyUrl = config.getLiffUrl({ tab: 'my', groupId });
   const liffStatsUrl = config.getLiffUrl({ tab: 'stats', groupId });
 
-  // 純待辦模式（ENABLE_ANDON = false）
+  // 純待辦模式（ENABLE_ANDON = false）：精簡 kilo 尺寸不佔畫面
   if (!config.ENABLE_ANDON) {
     const reviewCnt = stats.todo.pendingReview || 0;
     return makeFlex(
       `📋 群組待辦看板｜未完成 ${stats.todo.remaining}・待驗收 ${reviewCnt}・完成率 ${stats.todo.completionRate}%`,
       {
         type: 'bubble',
-        size: 'mega',
+        size: 'kilo',
         header: {
           type: 'box',
           layout: 'vertical',
           backgroundColor: '#0F172A',
-          paddingAll: '16px',
+          paddingAll: '12px',
           contents: [
-            { type: 'text', text: '📋 群組待辦 & 交辦管理中心', color: '#FFFFFF', weight: 'bold', size: 'md' },
+            { type: 'text', text: '📋 群組待辦 & 會議管理', color: '#FFFFFF', weight: 'bold', size: 'sm' },
             {
               type: 'text',
-              text: '點下方按鈕查看個人剩餘待辦（僅開單人可確認結案），建議設為群組公告',
+              text: '@姓名 建待辦｜@姓名+開會 建會議邀請',
               color: '#94A3B8',
-              size: 'xs',
+              size: 'xxs',
               wrap: true,
               margin: 'xs'
             }
@@ -99,70 +99,69 @@ function buildDashboardCard(stats, groupId) {
         body: {
           type: 'box',
           layout: 'vertical',
-          spacing: 'sm',
-          paddingAll: '16px',
+          spacing: 'xs',
+          paddingAll: '12px',
           contents: [
             {
               type: 'box',
               layout: 'horizontal',
-              spacing: 'sm',
+              spacing: 'xs',
               contents: [
-                metricBox('📋 剩餘待辦', String(stats.todo.remaining), '#2563EB', '#EFF6FF'),
-                metricBox('👀 待開單驗收', String(reviewCnt), '#7C3AED', '#F5F3FF'),
-                metricBox('✅ 已結案', String(stats.todo.done), '#059669', '#ECFDF5')
+                metricBox('剩餘待辦', String(stats.todo.remaining), '#2563EB', '#EFF6FF'),
+                metricBox('待驗收', String(reviewCnt), '#7C3AED', '#F5F3FF'),
+                metricBox('已結案', String(stats.todo.done), '#059669', '#ECFDF5')
               ]
             },
             {
               type: 'text',
-              text: `全組待辦完成率：${stats.todo.completionRate}%（共 ${stats.todo.total} 件）`,
-              size: 'xs',
+              text: `完成率 ${stats.todo.completionRate}%（共 ${stats.todo.total} 件）`,
+              size: 'xxs',
               color: '#059669',
               weight: 'bold',
               align: 'end'
-            },
-            { type: 'separator' },
-            {
-              type: 'text',
-              text: '💡 打「@姓名 事項」自動建待辦；打「@姓名 明天14:00開會…」會開會議邀請（不列為待辦）',
-              size: 'xxs',
-              color: '#64748B',
-              wrap: true
             }
           ]
         },
         footer: {
           type: 'box',
           layout: 'vertical',
-          spacing: 'sm',
-          paddingAll: '14px',
+          spacing: 'xs',
+          paddingAll: '10px',
           contents: [
             {
-              type: 'button',
-              style: 'primary',
-              color: '#2563EB',
-              height: 'sm',
-              action: {
-                type: 'postback',
-                label: '👤 查看我的剩餘待辦',
-                data: `action=my_todos&groupId=${encodeURIComponent(groupId)}`,
-                displayText: '👤 查看我的待辦'
-              }
-            },
-            {
-              type: 'button',
-              style: 'primary',
-              color: '#0F766E',
-              height: 'sm',
-              action: {
-                type: 'uri',
-                label: '📱 開啟 LIFF 待辦與會議看板',
-                uri: liffMyUrl
-              }
+              type: 'box',
+              layout: 'horizontal',
+              spacing: 'xs',
+              contents: [
+                {
+                  type: 'button',
+                  style: 'primary',
+                  color: '#2563EB',
+                  height: 'sm',
+                  action: {
+                    type: 'postback',
+                    label: '👤 我的待辦',
+                    data: `action=my_todos&groupId=${encodeURIComponent(groupId)}`,
+                    displayText: '我的待辦'
+                  }
+                },
+                {
+                  type: 'button',
+                  style: 'primary',
+                  color: '#0F766E',
+                  height: 'sm',
+                  action: {
+                    type: 'uri',
+                    label: '📱 開啟看板',
+                    uri: liffMyUrl
+                  }
+                }
+              ]
             },
             {
               type: 'box',
               layout: 'horizontal',
-              spacing: 'sm',
+              spacing: 'xs',
               contents: [
                 {
                   type: 'button',
@@ -170,7 +169,7 @@ function buildDashboardCard(stats, groupId) {
                   height: 'sm',
                   action: {
                     type: 'postback',
-                    label: `📅 會議邀請 (${stats.meeting?.open || 0})`,
+                    label: `📅 會議 (${stats.meeting?.open || 0})`,
                     data: `action=meeting_list&groupId=${encodeURIComponent(groupId)}`
                   }
                 },
@@ -180,21 +179,11 @@ function buildDashboardCard(stats, groupId) {
                   height: 'sm',
                   action: {
                     type: 'postback',
-                    label: '📊 待辦統計',
+                    label: '📊 統計',
                     data: `action=stats&groupId=${encodeURIComponent(groupId)}`
                   }
                 }
               ]
-            },
-            {
-              type: 'button',
-              style: 'link',
-              height: 'sm',
-              action: {
-                type: 'postback',
-                label: '📖 查看操作指令教學',
-                data: `action=help&groupId=${encodeURIComponent(groupId)}`
-              }
             }
           ]
         }
@@ -1015,9 +1004,9 @@ function buildCountermeasuresCarousel(cms, groupId, emptyText = '目前所有改
 }
 
 /**
- * 5. 單筆待辦卡
+ * 5. 精簡單筆待辦小卡（size: 'kilo'，支援單張或橫向 Carousel 多人滑動，不洗版佔畫面）
  */
-function buildTodoCard(todo, groupId) {
+function buildTodoBubble(todo, groupId) {
   const meta = TODO_STATUS_META[todo.status] || TODO_STATUS_META.pending;
   const footerContents = [];
   if (todo.status === 'dismissed') {
@@ -1027,75 +1016,39 @@ function buildTodoCard(todo, groupId) {
       height: 'sm',
       action: {
         type: 'postback',
-        label: '↩️ 誤按還原為待辦',
+        label: '↩️ 還原待辦',
         data: `action=restore_todo&id=${todo.id}&groupId=${encodeURIComponent(groupId)}`
       }
     });
-  } else {
-    if (todo.status !== 'done') {
-      footerContents.push({
-        type: 'box',
-        layout: 'horizontal',
-        spacing: 'sm',
-        contents: [
-          ...(todo.status === 'pending'
-            ? [
-                {
-                  type: 'button',
-                  style: 'secondary',
-                  height: 'sm',
-                  action: {
-                    type: 'postback',
-                    label: '🔄 開始處理',
-                    data: `action=start_todo&id=${todo.id}&groupId=${encodeURIComponent(groupId)}`
-                  }
-                }
-              ]
-            : []),
-          {
-            type: 'button',
-            style: 'primary',
-            color: todo.status === 'pending_review' ? '#059669' : '#2563EB',
-            height: 'sm',
-            action: {
-              type: 'postback',
-              label: todo.status === 'pending_review' ? '✅ 開單人確認結案' : '📤 回報完成 / 結案',
-              data: `action=complete_todo&id=${todo.id}&groupId=${encodeURIComponent(groupId)}`
-            }
-          }
-        ]
-      });
-    }
+  } else if (todo.status !== 'done') {
     footerContents.push({
       type: 'box',
       layout: 'horizontal',
-      spacing: 'sm',
+      spacing: 'xs',
       contents: [
         {
           type: 'button',
-          style: 'link',
+          style: 'primary',
+          color: todo.status === 'pending_review' ? '#059669' : '#2563EB',
           height: 'sm',
+          flex: 3,
           action: {
             type: 'postback',
-            label: '👤 我的待辦',
-            data: `action=my_todos&groupId=${encodeURIComponent(groupId)}`
+            label: todo.status === 'pending_review' ? '✅ 開單人結案' : '✅ 完成/結案',
+            data: `action=complete_todo&id=${todo.id}&groupId=${encodeURIComponent(groupId)}`
           }
         },
-        ...(todo.status !== 'done'
-          ? [
-              {
-                type: 'button',
-                style: 'link',
-                height: 'sm',
-                action: {
-                  type: 'postback',
-                  label: '🚫 非待辦(移除)',
-                  data: `action=dismiss_todo&id=${todo.id}&groupId=${encodeURIComponent(groupId)}`,
-                  displayText: `非待辦 ${todo.id}`
-                }
-              }
-            ]
-          : [])
+        {
+          type: 'button',
+          style: 'secondary',
+          height: 'sm',
+          flex: 2,
+          action: {
+            type: 'postback',
+            label: '🚫 非待辦',
+            data: `action=dismiss_todo&id=${todo.id}&groupId=${encodeURIComponent(groupId)}`
+          }
+        }
       ]
     });
   }
@@ -1109,47 +1062,115 @@ function buildTodoCard(todo, groupId) {
           ? '#64748B'
           : '#2563EB';
 
-  const autoLabel = config.ENABLE_ANDON ? '非安燈交辦' : '群組交辦';
-  const bodyRows = [
-    kvRow('負責人', todo.assigneeName || '未指派'),
-    kvRow('交辦來源', todo.autoDetected ? `🤖 ${autoLabel}（${todo.creatorName || '群組'}）` : todo.creatorName || '群組成員'),
-    kvRow('預計回覆', todo.expectedReply || todo.dueDate || '-'),
-    kvRow('優先級', todo.priority)
+  const timeLabel = todo.expectedReply || todo.dueDate || '未指定時間';
+  const bodyContents = [
+    {
+      type: 'text',
+      text: todo.title,
+      weight: 'bold',
+      size: 'xs',
+      color: '#0F172A',
+      wrap: true,
+      maxLines: 3
+    },
+    {
+      type: 'text',
+      text: `🕒 ${timeLabel}｜開單：${todo.creatorName || '群組'}`,
+      size: 'xxs',
+      color: '#64748B',
+      wrap: true,
+      margin: 'sm'
+    }
   ];
-  if (todo.replyNote) bodyRows.push(kvRow('回覆紀錄', todo.replyNote));
-  if (config.ENABLE_ANDON && todo.linkedAndonId) bodyRows.push(kvRow('關聯安燈', todo.linkedAndonId));
+  if (todo.status === 'pending_review') {
+    bodyContents.push({
+      type: 'text',
+      text: `🔒 已回報完成，待開單人【${todo.creatorName || '開單人'}】點結案`,
+      size: 'xxs',
+      color: '#7C3AED',
+      weight: 'bold',
+      wrap: true
+    });
+  }
+  if (todo.replyNote) {
+    bodyContents.push({
+      type: 'text',
+      text: `💬 ${todo.replyNote}`,
+      size: 'xxs',
+      color: '#059669',
+      wrap: true,
+      maxLines: 2
+    });
+  }
 
-  return makeFlex(`📋 待辦 ${todo.id}｜${todo.assigneeName}：${todo.title}`, {
+  return {
     type: 'bubble',
+    size: 'kilo',
     header: {
       type: 'box',
       layout: 'horizontal',
       backgroundColor: headerBg,
-      paddingAll: '12px',
+      paddingAll: '9px',
       justifyContent: 'space-between',
       contents: [
-        { type: 'text', text: `${todo.id} ${todo.autoDetected ? autoLabel : '待辦事項'}`, color: '#FFFFFF', weight: 'bold', size: 'sm' },
-        { type: 'text', text: meta.label, color: '#FFFFFF', weight: 'bold', size: 'xs', align: 'end' }
+        {
+          type: 'text',
+          text: `${todo.id} · ${todo.assigneeName || '未指派'}`,
+          color: '#FFFFFF',
+          weight: 'bold',
+          size: 'xs',
+          flex: 5
+        },
+        {
+          type: 'text',
+          text: meta.label,
+          color: '#E2E8F0',
+          weight: 'bold',
+          size: 'xxs',
+          align: 'end',
+          flex: 3
+        }
       ]
     },
     body: {
       type: 'box',
       layout: 'vertical',
-      spacing: 'sm',
-      paddingAll: '14px',
-      contents: [
-        { type: 'text', text: todo.title, weight: 'bold', size: 'md', color: '#0F172A', wrap: true },
-        { type: 'separator', margin: 'sm' },
-        ...bodyRows
-      ]
-    },
-    footer: {
-      type: 'box',
-      layout: 'vertical',
       spacing: 'xs',
-      paddingAll: '12px',
-      contents: footerContents
-    }
+      paddingAll: '10px',
+      contents: bodyContents
+    },
+    ...(footerContents.length
+      ? {
+          footer: {
+            type: 'box',
+            layout: 'vertical',
+            spacing: 'xs',
+            paddingAll: '8px',
+            contents: footerContents
+          }
+        }
+      : {})
+  };
+}
+
+function buildTodoCard(todo, groupId) {
+  return makeFlex(`📋 待辦 ${todo.id}｜${todo.assigneeName}：${todo.title}`, buildTodoBubble(todo, groupId));
+}
+
+/**
+ * 5b. 多人待辦橫向滑動小卡（1 則訊息橫向展示多人，絕不洗版！）
+ */
+function buildTodosCarousel(todos, groupId) {
+  if (!todos || !todos.length) {
+    return { type: 'text', text: '目前沒有待辦事項。' };
+  }
+  if (todos.length === 1) {
+    return buildTodoCard(todos[0], groupId);
+  }
+  const names = todos.map((t) => t.assigneeName).join('、');
+  return makeFlex(`📋 已建 ${todos.length} 筆待辦（${names}）｜左右滑動檢視`, {
+    type: 'carousel',
+    contents: todos.slice(0, 10).map((t) => buildTodoBubble(t, groupId))
   });
 }
 
@@ -1591,7 +1612,7 @@ function helpRow(cmd, desc) {
 }
 
 /**
- * 9. 會議邀請卡（僅「接受」與「拒絕／提議修改時間」，絕不列為待辦事項）
+ * 9. 精簡會議邀請小卡（size: 'kilo'，僅「接受」與「拒絕／提議修改時間」，絕不列為待辦事項）
  */
 function buildMeetingBubble(meeting, groupId) {
   const isClosed = meeting.status === 'cancelled' || meeting.status === 'dismissed';
@@ -1615,60 +1636,44 @@ function buildMeetingBubble(meeting, groupId) {
     respond: 'decline'
   });
 
-  const infoRows = [
-    kvRow('會議時間', meeting.scheduledTime || meeting.dueDate || '待確認'),
-    kvRow('發起人', meeting.organizerName || '群組成員')
-  ];
-  if (meeting.location) infoRows.push(kvRow('地點/方式', meeting.location));
-
-  const responseItems = (meeting.responses || []).slice(0, 8).map((r) => {
-    let tag = '⏳ 待回覆';
+  const responseItems = (meeting.responses || []).slice(0, 6).map((r) => {
+    let tag = '⏳ 待覆';
     let color = '#64748B';
     if (r.status === 'accepted') {
-      tag = '✅ 已接受';
+      tag = '✅ 接受';
       color = '#059669';
     } else if (r.status === 'declined') {
-      tag = r.proposedTime ? `🔄 改期：${r.proposedTime}` : '🔄 拒絕/改期';
+      tag = r.proposedTime ? `🔄 ${r.proposedTime}` : '🔄 改期';
       color = '#DC2626';
     }
     return {
       type: 'box',
       layout: 'horizontal',
-      spacing: 'sm',
+      spacing: 'xs',
       contents: [
-        { type: 'text', text: r.displayName || '成員', size: 'xs', color: '#0F172A', flex: 3, wrap: true },
-        { type: 'text', text: tag, size: 'xs', color, weight: 'bold', align: 'end', flex: 5, wrap: true }
+        { type: 'text', text: r.displayName || '成員', size: 'xxs', color: '#0F172A', flex: 3, wrap: true },
+        { type: 'text', text: tag, size: 'xxs', color, weight: 'bold', align: 'end', flex: 5, wrap: true }
       ]
     };
   });
-
-  if (!responseItems.length) {
-    responseItems.push({
-      type: 'text',
-      text: meeting.allMembers ? '邀請本群組全體成員，請點擊下方按鈕回覆參加意願' : '尚無回覆紀錄，請點擊下方按鈕回覆',
-      size: 'xs',
-      color: '#64748B',
-      wrap: true
-    });
-  }
 
   const footerContents = [];
   if (!isClosed) {
     footerContents.push({
       type: 'box',
       layout: 'horizontal',
-      spacing: 'sm',
+      spacing: 'xs',
       contents: [
         {
           type: 'button',
           style: 'primary',
           color: '#059669',
           height: 'sm',
+          flex: 2,
           action: {
             type: 'postback',
             label: '✅ 接受',
-            data: `action=meeting_accept&id=${meeting.id}&groupId=${encodeURIComponent(groupId)}`,
-            displayText: `接受 ${meeting.id}`
+            data: `action=meeting_accept&id=${meeting.id}&groupId=${encodeURIComponent(groupId)}`
           }
         },
         {
@@ -1676,6 +1681,7 @@ function buildMeetingBubble(meeting, groupId) {
           style: 'primary',
           color: '#D97706',
           height: 'sm',
+          flex: 3,
           action: {
             type: 'uri',
             label: '🔄 拒絕/改時間',
@@ -1684,75 +1690,57 @@ function buildMeetingBubble(meeting, groupId) {
         }
       ]
     });
-    footerContents.push({
-      type: 'box',
-      layout: 'horizontal',
-      spacing: 'sm',
-      contents: [
-        {
-          type: 'button',
-          style: 'link',
-          height: 'sm',
-          action: {
-            type: 'postback',
-            label: '🔄 聊天室快速拒絕',
-            data: `action=meeting_decline&id=${meeting.id}&groupId=${encodeURIComponent(groupId)}`
-          }
-        },
-        {
-          type: 'button',
-          style: 'link',
-          height: 'sm',
-          action: {
-            type: 'postback',
-            label: meeting.autoDetected ? '🚫 非會議' : '❌ 取消會議',
-            data: `action=meeting_dismiss&id=${meeting.id}&groupId=${encodeURIComponent(groupId)}`
-          }
+    if (meeting.autoDetected) {
+      footerContents.push({
+        type: 'button',
+        style: 'link',
+        height: 'sm',
+        action: {
+          type: 'postback',
+          label: '🚫 非會議（移除）',
+          data: `action=meeting_dismiss&id=${meeting.id}&groupId=${encodeURIComponent(groupId)}`
         }
-      ]
-    });
+      });
+    }
   }
 
   return {
     type: 'bubble',
+    size: 'kilo',
     header: {
       type: 'box',
       layout: 'horizontal',
       backgroundColor: headerBg,
-      paddingAll: '12px',
+      paddingAll: '9px',
       justifyContent: 'space-between',
       contents: [
-        { type: 'text', text: `${meeting.id} 會議邀請`, color: '#FFFFFF', weight: 'bold', size: 'sm' },
-        { type: 'text', text: statusLabel, color: '#E0E7FF', weight: 'bold', size: 'xs', align: 'end' }
+        { type: 'text', text: `${meeting.id} · ${meeting.organizerName || '群組'}`, color: '#FFFFFF', weight: 'bold', size: 'xs', flex: 5 },
+        { type: 'text', text: statusLabel, color: '#E0E7FF', weight: 'bold', size: 'xxs', align: 'end', flex: 3 }
       ]
     },
     body: {
       type: 'box',
       layout: 'vertical',
-      spacing: 'sm',
-      paddingAll: '14px',
+      spacing: 'xs',
+      paddingAll: '10px',
       contents: [
-        { type: 'text', text: meeting.title, weight: 'bold', size: 'md', color: '#0F172A', wrap: true },
-        { type: 'text', text: '※ 此為會議邀請，不會計入個人待辦事項', size: 'xxs', color: '#4F46E5' },
-        { type: 'separator', margin: 'xs' },
-        ...infoRows,
-        { type: 'separator', margin: 'xs' },
+        { type: 'text', text: meeting.title, weight: 'bold', size: 'xs', color: '#0F172A', wrap: true, maxLines: 2 },
         {
           type: 'text',
-          text: `出席回覆（✅ ${meeting.acceptedCount}｜🔄 ${meeting.declinedCount}｜⏳ ${meeting.pendingCount}）`,
-          size: 'xs',
-          weight: 'bold',
-          color: '#334155'
-        },
-        ...responseItems,
-        {
-          type: 'text',
-          text: `💬 也可直接回覆：「改期 ${meeting.id} 週五 15:00」`,
+          text: `🕒 ${meeting.scheduledTime || meeting.dueDate || '待定'}${meeting.location ? `｜📍 ${meeting.location}` : ''}`,
           size: 'xxs',
-          color: '#64748B',
-          wrap: true,
-          margin: 'xs'
-        }
+          color: '#4F46E5',
+          weight: 'bold',
+          wrap: true
+        },
+        { type: 'separator', margin: 'xs' },
+        {
+          type: 'text',
+          text: `回覆（✅${meeting.acceptedCount} 🔄${meeting.declinedCount} ⏳${meeting.pendingCount}｜不列為待辦）`,
+          size: 'xxs',
+          color: '#64748B'
+        },
+        ...responseItems
       ]
     },
     ...(footerContents.length
@@ -1761,7 +1749,7 @@ function buildMeetingBubble(meeting, groupId) {
             type: 'box',
             layout: 'vertical',
             spacing: 'xs',
-            paddingAll: '12px',
+            paddingAll: '8px',
             contents: footerContents
           }
         }
@@ -1821,6 +1809,7 @@ module.exports = {
   buildCountermeasureCard,
   buildCountermeasuresCarousel,
   buildTodoCard,
+  buildTodosCarousel,
   buildMeetingCard,
   buildMeetingsCarousel,
   buildStatsCard,
